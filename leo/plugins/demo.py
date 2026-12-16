@@ -25,7 +25,6 @@ if TYPE_CHECKING:
 g.assertUi('qt')  # May raise g.UiTypeException, caught by the plugins manager.
 # @-<< demo.py imports >>
 
-# pylint: disable=not-callable,no-member
 # @@language python
 # @@tabwidth -4
 # @+others
@@ -78,7 +77,7 @@ class Demo:
     def __init__(self, c, trace=False):
         """Ctor for the Demo class."""
         self.c = c
-        # pylint: disable=import-self
+
         from leo.plugins import demo as module
 
         # True: start calls next until finished.
@@ -450,16 +449,16 @@ class Demo:
     # @+node:ekr.20170128213103.20: *4* demo.head_keys
     def head_keys(self, s, speed=None, undo=False):
         """Undoably simulates typing in the headline."""
-        c, p = self.c, self.c.p
-        undoType = 'Typing'
+        c = self.c
+        p = c.p
+        u = c.undoer
         tree = c.frame.tree
         p.h = ''
         c.editHeadline()
         w = tree.headline_wrapper(p)
         if undo:
-            undoData = c.undoer.beforeChangeNodeContents(p)
-            p.setDirty()
-            c.undoer.afterChangeNodeContents(p, undoType, undoData)
+            with u.change_node('Typing'):
+                p.setDirty()
         for ch in s:
             p.h = p.h + ch
             tree.repaint()  # *not* tree.update.
@@ -472,7 +471,8 @@ class Demo:
     # @+node:ekr.20170128213103.28: *4* demo.key
     def key(self, ch, speed=None):
         """Simulate typing a single key"""
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         w = g.app.gui.get_focus(c=c, raw=True)
         self.key_wait(speed=speed)
         event = self.new_key_event(ch, w)
@@ -496,7 +496,6 @@ class Demo:
     # @+node:ekr.20170128213103.39: *4* demo.new_key_event
     def new_key_event(self, shortcut, w):
         """Create a LeoKeyEvent for a *raw* shortcut."""
-        # pylint: disable=literal-comparison
         # Using the *input* logic seems best.
         event = self.filter_.create_key_event(
             event=None,

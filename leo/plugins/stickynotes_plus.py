@@ -9,9 +9,6 @@ alt-x stickynote to pop out current node as a note.
 """
 
 # @-<< docstring >>
-# These are valid complaints.
-# pylint: disable=no-member
-# Disable Qt warnings.
 # @+<< imports >>
 # @+node:ekr.20100103100944.5391: ** << imports >> (stickynotes_plus.py)
 import webbrowser
@@ -23,7 +20,7 @@ from leo.core.leoQt import QAction, KeyboardModifier, Weight
 try:
     import markdown
 except ImportError:
-    print('stickynotes_plus.py: can not import markdown')
+    g.missing('markdown', tag='sticknotes_plus.py')
     markdown = None
 except SyntaxError:
     print('stickynotes_plus.py: syntax error in markdown')

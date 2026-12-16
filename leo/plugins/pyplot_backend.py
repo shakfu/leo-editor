@@ -11,7 +11,7 @@ from leo.core import leoGlobals as g
 from leo.core.leoQt import FocusPolicy
 
 try:
-    from matplotlib.backends.backend_qtagg import FigureCanvas, FigureManager
+    from matplotlib.backends.backend_qtagg import FigureCanvas, FigureManager  # ty:ignore
     from matplotlib.backends.backend_qtagg import NavigationToolbar2QT as NavigationToolbar
     from matplotlib.backends.qt_compat import QtWidgets
     from matplotlib.figure import Figure
@@ -20,7 +20,6 @@ except ImportError:
     g.es_exception()
 
 
-# import matplotlib
 # @-<< pyplot_backend imports >>
 # @+others
 # @+node:ekr.20240717071211.1: ** pyplot_backend: top-level functions
@@ -91,8 +90,6 @@ class LeoFigureManagerQT(FigureManager):
     # @+others
     # @+node:ekr.20160929050151.2: *3* LeoFigureManagerQt.__init__
     # Do NOT call the base class ctor. It creates a Qt MainWindow.
-    # pylint: disable=super-init-not-called
-    # pylint: disable=non-parent-init-called
 
     def __init__(self, canvas, num):
         """Ctor for the LeoFigureManagerQt class."""

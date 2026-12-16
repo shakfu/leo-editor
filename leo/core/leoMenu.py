@@ -148,7 +148,7 @@ class LeoMenu:
         aList = c.config.getMenusList()
         if aList:
             self.createMenusFromConfigList(aList)
-        else:
+        elif not g.unitTesting:
             g.es_print('No @menu setting found')
 
     # @+node:ekr.20070926135612: *5* LeoMenu.createMenusFromConfigList & helpers
@@ -263,15 +263,12 @@ class LeoMenu:
         return False
 
     # @+node:ekr.20031218072017.3780: *4* LeoMenu.hasSelection
-    # Returns True if text in the outline or body text is selected.
-
     def hasSelection(self) -> bool:
+        """Return True if text in the outline or body text is selected."""
         c = self.c
         w = c.frame.body.wrapper
-        if c.frame.body:
-            first, last = w.getSelectionRange()
-            return first != last
-        return False
+        first, last = w.getSelectionRange()
+        return first != last
 
     # @+node:ekr.20051022053758.1: *3* LeoMenu: Helpers
     # @+node:ekr.20031218072017.3783: *4* LeoMenu.canonicalize*

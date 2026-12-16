@@ -175,7 +175,7 @@ class LeoCloudIOBase:
 
         :returns: vnode build from lc_id
         """
-        return self.c._leo_cloud.from_dict(self.get_data(lc_id))  # pylint: disable=no-member
+        return self.c._leo_cloud.from_dict(self.get_data(lc_id))
 
     # @+node:ekr.20201012111338.11: *3* LeoCloudIOBase.put_subtree
     def put_subtree(self, lc_id, v):
@@ -185,7 +185,7 @@ class LeoCloudIOBase:
             lc_id (str(?)): place to put it
             v (vnode): subtree to put
         """
-        self.put_data(lc_id, LeoCloud.to_dict(v))  # pylint: disable=no-member
+        self.put_data(lc_id, LeoCloud.to_dict(v))
 
     # @-others
 
@@ -457,7 +457,6 @@ class LeoCloud:
             LeoCloudIO instance
         """
         kwargs = self.kw_from_node(p)
-        # pylint: disable=eval-used
         lc_io_class = eval("LeoCloudIO%s" % kwargs['type'])
         return lc_io_class(self.c, p, kwargs)
 
@@ -509,12 +508,12 @@ class LeoCloud:
                 try:
                     last_read = dt.datetime.strptime(  # PR #4829
                         lc_v.u['_leo_cloud']['last_read'], "%Y-%m-%dT%H:%M:%S.%f"
-                    ).replace(tzinfo=dt.timezone.utc)
+                    ).replace(tzinfo=dt.UTC)
                 except KeyError:
                     last_read = None
                 message = "Read cloud data '%s', overwriting local nodes?" % kwargs['ID']
                 if last_read:
-                    delta = dt.datetime.now(tz=dt.timezone.utc) - last_read
+                    delta = dt.datetime.now(tz=dt.UTC) - last_read
                     message = "%s\n%s, %sh:%sm:%ss ago" % (
                         message,
                         last_read.strftime("%a %b %d %H:%M"),
@@ -583,7 +582,7 @@ class LeoCloud:
         # because we want the user to understand why the outline's changed,
         # so just ignore top node dirtiness in self.subtree_changed()
         self.c.setChanged()
-        tz = dt.timezone.utc
+        tz = dt.UTC
         p.v.u.setdefault('_leo_cloud', {})['last_read'] = dt.datetime.now(tz=tz).isoformat()
 
     # @+node:ekr.20201012111338.34: *3* LeoCloud.recursive_hash
@@ -772,7 +771,7 @@ class LeoCloud:
         lc_io.put_subtree(lc_io.lc_id, p.v)
         g.es("Stored %s" % lc_io.lc_id)
         # writing counts as reading, last read time msg. confusing otherwise
-        tz = dt.timezone.utc
+        tz = dt.UTC
         p.v.u.setdefault('_leo_cloud', {})['last_read'] = dt.datetime.now(tz=tz).isoformat()
 
     # @-others

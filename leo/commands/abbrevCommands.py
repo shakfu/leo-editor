@@ -12,7 +12,6 @@ import string
 from typing import TYPE_CHECKING
 from leo.core import leoGlobals as g
 from leo.core import leoNodes
-from leo.commands.baseCommands import BaseEditCommandsClass
 from leo.plugins.qt_text import QTextMixin
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -29,7 +28,7 @@ def cmd(name: str) -> Callable:
 
 # @+others
 # @+node:ekr.20160514095531.1: ** class AbbrevCommands
-class AbbrevCommandsClass(BaseEditCommandsClass):
+class AbbrevCommandsClass:
     """
     A class to handle user-defined abbreviations.
     See apropos-abbreviations for details.
@@ -42,6 +41,7 @@ class AbbrevCommandsClass(BaseEditCommandsClass):
         'c',
         'dyna_regex',
         'expanding',
+        'globalDynamicAbbrevs',
         'in_head',
         'number_regex',
         'scripting_enabled',
@@ -55,9 +55,7 @@ class AbbrevCommandsClass(BaseEditCommandsClass):
     # @+node:ekr.20150514043850.3: *3* abbrev.__init__
     def __init__(self, c: Cmdr) -> None:
         """Ctor for AbbrevCommandsClass class."""
-        # pylint: disable=super-init-not-called
         self.c = c
-        # Set local ivars.
         self.abbrevs: dict[str, str] = {}  # Keys are names, values are abbreviations.
         self.dyna_regex = re.compile(  # For dynamic abbreviations
             r'[%s%s\-_]+' % (string.ascii_letters, string.digits)
@@ -161,17 +159,13 @@ class AbbrevCommandsClass(BaseEditCommandsClass):
         This happens *before* any substitutions are made.
         """
         c = self.c
-        u, undoType = c.undoer, 'Expand Tree Abbreviation'
+        u = c.undoer
         if c.p.hasChildren():
             g.es_print('tree abbreviations must not have children', color='blue')
             return
         if not c.canPasteOutline(expansion):
             g.es_print(f"bad copied outline: {expansion}")
             return
-
-        # Begin the undo.
-        u.beforeChangeGroup(c.p, command=undoType, verboseUndoGroup=True)
-        self.replace_selection(i, j, '')
 
         # Set status flags.
         isRoot = c.p.isRoot()
@@ -182,39 +176,41 @@ class AbbrevCommandsClass(BaseEditCommandsClass):
         prevSibling = c.p.moveToBack()
         prevSiblingExpanded = prevSibling and prevSibling.isExpanded()
 
-        # Carefully replace the old node with the new node.
-        if c.canDeleteHeadline():
+        with u.change_outline('abbrev.expand_tree'):
+            self.replace_selection(i, j, '')
+
+            # Carefully replace the old node with the new node.
+            if c.canDeleteHeadline():
+                if prevSiblingExpanded:
+                    # To prevent pasting as last child of prevSibling.
+                    prevSibling.contract()
+                c.deleteOutline(op_name="Cut Node")
+                c.pasteOutline(s=expansion)
+                if noSiblings:
+                    # Inserted below instead of as child, so move right.
+                    c.moveOutlineRight()
+                if isRoot:
+                    # Delete & paste made it second position, so move up.
+                    c.moveOutlineUp()
+            else:
+                c.pasteOutline(s=expansion)
+                c.selectPosition(c.p.moveToBack())
+                c.deleteOutline(op_name="Cut Node")
+                if wasHoisted:
+                    c.selectVisNext()
+
+            # Replace the container node with its first child.
+            if child := c.p.copy().moveToFirstChild():
+                c.selectPosition(child)
+                c.moveOutlineLeft()
+                c.goToPrevSibling()
+                c.deleteOutline(op_name="Cut Node")
+                if isFirstChild or (not isRoot):
+                    c.selectVisNext()
+
+            # Restore the previous expansion.
             if prevSiblingExpanded:
-                prevSibling.contract()  # To prevent pasting as last child of prevSibling.
-            c.deleteOutline(op_name="Cut Node")
-            c.pasteOutline(s=expansion)
-            if noSiblings:
-                c.moveOutlineRight()  # Inserted below instead of as child, so move right.
-            if isRoot:
-                c.moveOutlineUp()  # Delete & paste made it second position, so move up.
-        else:
-            c.pasteOutline(s=expansion)
-            c.selectPosition(c.p.moveToBack())
-            c.deleteOutline(op_name="Cut Node")
-            if wasHoisted:
-                c.selectVisNext()
-
-        # Replace the container node with its first child.
-        if child := c.p.copy().moveToFirstChild():
-            c.selectPosition(child)
-            c.moveOutlineLeft()
-            c.goToPrevSibling()
-            c.deleteOutline(op_name="Cut Node")
-            if isFirstChild or (not isRoot):
-                c.selectVisNext()
-
-        # Restore the previous expansion.
-        if prevSiblingExpanded:
-            prevSibling.expand()
-
-        # End the undo.
-        u.afterChangeGroup(c.p, undoType=undoType)
-        c.redraw(c.p)
+                prevSibling.expand()
 
     # @+node:ekr.20260515084054.1: *5* abbrev.init_place_holder_search
     def init_place_holder_search(self, *, node_only: bool) -> None:
@@ -274,20 +270,15 @@ class AbbrevCommandsClass(BaseEditCommandsClass):
         p = c.p
         u = c.undoer
         w = self.w
-
-        # Start the undo.
-        bunch = u.beforeChangeNodeContents(p)
-
-        # Make the replacement.
-        w.delete(i, j)
-        w.insert(i, s)
-
-        # Update only body text. Setting p.h here would be wrong.
-        if not self.in_head:
+        if self.in_head:
+            # #5021: Do *not* use u.change_node in headlines!
+            w.delete(i, j)
+            w.insert(i, s)
+            return
+        with u.change_node(p, 'replace-selection'):
+            w.delete(i, j)
+            w.insert(i, s)
             p.v.b = w.getAllText()
-
-        # Complete the undo.
-        u.afterChangeNodeContents(p, command='Abbreviation', bunch=bunch)
 
     # @+node:ekr.20260516063743.1: *4* abbrev: script substitution
     # @+node:ekr.20260516063159.1: *5* abbrev.make_all_scripting_substitutions
@@ -297,7 +288,7 @@ class AbbrevCommandsClass(BaseEditCommandsClass):
         if not self.scripting_enabled:
             return
 
-        # Do nothing if {|{... appears nowwhere in c.p's tree.
+        # Do nothing if {|{... appears nowhere in c.p's tree.
         start_pat = re.escape(c.abbrev_subst_start)
         end_pat = re.escape(c.abbrev_subst_end)
         substitution_regex = re.compile(rf"^.*?{start_pat}.*?{end_pat}")
@@ -618,15 +609,17 @@ class AbbrevCommandsClass(BaseEditCommandsClass):
         Insert the common prefix of all dynamic abbrev's matching the present word.
         This corresponds to C-M-/ in Emacs.
         """
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
+        u = c.undoer
         w = event.w if event else c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return
         s = w.getAllText()
-        ins = ins1 = w.getInsertPoint()
+        ins = w.getInsertPoint()
         if 0 < ins < len(s) and not g.isWordChar(s[ins]):
-            ins1 -= 1
-        i, j = g.getWord(s, ins1)
+            ins -= 1
+        i, j = g.getWord(s, ins)
         word = w.get(i, j)
         aList = self._getDynamicList(w, word)
         if not aList:
@@ -635,15 +628,17 @@ class AbbrevCommandsClass(BaseEditCommandsClass):
         if word in aList and len(aList) > 1:
             aList.remove(word)
         prefix = functools.reduce(g.longestCommonPrefix, aList)
-        if prefix.strip():
-            ypos = w.getYScrollPosition()
-            b = c.undoer.beforeChangeNodeContents(p)
-            s = s[:i] + prefix + s[j:]
+        if not prefix.strip():
+            return
+        # yscroll = w.getYScrollPosition()
+        s = s[:i] + prefix + s[j:]
+        ins = i + len(prefix)
+        with u.change_outline('dabbrev-completion'):
             w.setAllText(s)
-            w.setInsertPoint(i + len(prefix))
-            w.setYScrollPosition(ypos)
-            c.undoer.afterChangeNodeContents(p, command='dabbrev-completion', bunch=b)
-            c.recolor()
+            w.setSelectionRange(ins, ins, insert=ins)
+            # Update only body text. Setting p.h here would be wrong.
+            if not self.in_head:
+                p.v.b = w.getAllText()
 
     # @+node:ekr.20150514043850.21: *4* abbrev.dynamicExpansion M-/ & helper
     @cmd('dabbrev-expands')
@@ -684,10 +679,11 @@ class AbbrevCommandsClass(BaseEditCommandsClass):
         w: QTextMixin | None = None,
     ) -> None:
         """State handler for dabbrev-expands command."""
-        c, k = self.c, self.c.k
-        if not w:
-            return  # PR #4812
-        self.w = w
+        c = self.c
+        k = c.k
+        w = w or c.frame.body.wrapper
+        if not g.isTextWrapper(w):
+            return
         if prefix is None:
             prefix = ''
         prefix2 = 'dabbrev-expand: '
@@ -700,27 +696,29 @@ class AbbrevCommandsClass(BaseEditCommandsClass):
 
     def dynamicExpandHelper1(self, event: LeoKeyEvent | None = None) -> None:
         """Finisher for dabbrev-expands."""
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         p = c.p
+        u = c.undoer
+        w = self.w
         c.frame.log.deleteTab('Completion')
         k.clearState()
         k.resetLabel()
-        if k.arg:
-            w = self.w
-            s = w.getAllText()
-            ypos = w.getYScrollPosition()
-            b = c.undoer.beforeChangeNodeContents(p)
-            ins = ins1 = w.getInsertPoint()
-            if 0 < ins < len(s) and not g.isWordChar(s[ins]):
-                ins1 -= 1
-            i, j = g.getWord(s, ins1)
-            # word = s[i: j]
-            s = s[:i] + k.arg + s[j:]
+        if not k.arg:
+            return
+        ins = ins1 = w.getInsertPoint()
+        s = w.getAllText()
+        if 0 < ins < len(s) and not g.isWordChar(s[ins]):
+            ins1 -= 1
+        i, j = g.getWord(s, ins1)
+        s = s[:i] + k.arg + s[j:]
+        ins = i + len(k.arg)
+        with u.change_outline('dabbrev-expand'):
             w.setAllText(s)
-            w.setInsertPoint(i + len(k.arg))
-            w.setYScrollPosition(ypos)
-            c.undoer.afterChangeNodeContents(p, command='dabbrev-expand', bunch=b)
-            c.recolor()
+            w.setSelectionRange(ins, ins, insert=ins)
+            # Update only body text. Setting p.h here would be wrong.
+            if not self.in_head:
+                p.v.b = w.getAllText()
 
     # @+node:ekr.20150514043850.28: *4* abbrev.killAllAbbrevs
     @cmd('abbrev-kill-all')

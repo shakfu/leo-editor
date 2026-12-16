@@ -5,17 +5,20 @@
 # @+<< leoCompare imports & annotations >>
 # @+node:ekr.20220901161941.1: ** << leoCompare imports & annotations >>
 from __future__ import annotations
+from collections.abc import Iterator
 import difflib
 import filecmp
 import os
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 from leo.core import leoGlobals as g
 
 if TYPE_CHECKING:  # pragma: no cover
     from leo.core.leoCommands import Commands as Cmdr
     from leo.core.leoGui import LeoKeyEvent
     from leo.core.leoNodes import Position, VNode
-    from io import BufferedWriter, TextIO
+    from io import BufferedWriter
+
+    TextIO = Any  # PR #5038
 # @-<< leoCompare imports & annotations >>
 
 
@@ -344,7 +347,7 @@ class BaseLeoCompare:
 
     # @+node:ekr.20031218072017.3645: *3* compare.utils...
     # @+node:ekr.20031218072017.3646: *4* compare.doOpen
-    def doOpen(self, name: str) -> TextIO | None:
+    def doOpen(self, name: str) -> Any | None:
         try:
             f = open(name, 'r')
             return f
@@ -505,18 +508,16 @@ class CompareLeoOutlines:
         if len(aList) < 2:
             g.trace('Not enough files in', repr(aList))
             return
-        undoType = 'diff-files'
         c.selectPosition(c.lastTopLevel())
-        undoData = u.beforeInsertNode(c.p)
-        self.root = self.create_root(aList)
-        self.visible = visible
-        while len(aList) > 1:
-            path1 = aList[0]
-            aList = aList[1:]
-            for path2 in aList:
-                self.diff_two_files(path1, path2)  # adds to self.root
-        u.afterInsertNode(self.root, undoType, undoData)
-        self.finish()
+        with u.change_outline('diff-files'):
+            self.root = self.create_root(aList)
+            self.visible = visible
+            while len(aList) > 1:
+                path1 = aList[0]
+                aList = aList[1:]
+                for path2 in aList:
+                    self.diff_two_files(path1, path2)  # adds to self.root
+            self.finish()
 
     # @+node:ekr.20180211170333.3: *3* CompareLeoOutlines.diff_two_files
     def diff_two_files(self, fn1: str, fn2: str) -> None:
@@ -714,35 +715,36 @@ def diffMarkedNodes(event: LeoKeyEvent | None = None) -> None:
     if not c:
         return
     u = c.undoer
-    undoType = 'diff-marked-nodes'
     aList = [z for z in c.all_unique_positions() if z.isMarked()]
     if len(aList) < 2:
         g.es_print('Please mark at least 2 nodes')
         return
-    c.selectPosition(c.lastTopLevel())
-    undoData = u.beforeInsertNode(c.p)
-    root = c.lastTopLevel().insertAfter()
-    root.h = 'diff marked nodes'
-    root.b = '\n'.join([z.h for z in aList]) + '\n'
-    n = 0
-    while len(aList) > 1:
-        n += 1
-        p1, p2 = aList[0], aList[1]
-        aList = aList[1:]
-        lines = difflib.Differ().compare(
+
+    def _diff(p1: Position, p2: Position) -> Iterator[str]:
+        return difflib.Differ().compare(
             g.splitLines(p1.b.rstrip() + '\n'),
             g.splitLines(p2.b.rstrip() + '\n')
         )  # fmt: skip
-        p = root.insertAsLastChild()
-        p.h = f"diff {n}"
-        p.b = f"1: {p1.h}\n2: {p2.h}\n{''.join(list(lines))}"
-        for p3 in (p1, p2):
-            clone = p3.clone()
-            clone.moveToLastChildOf(p)
-    u.afterInsertNode(root, undoType, undoData)
-    root.expand()
-    c.selectPosition(root)
-    c.redraw()
+
+    c.selectPosition(c.lastTopLevel())
+    with u.change_outline('diff-marked-nodes'):
+        root = c.lastTopLevel().insertAfter()
+        root.h = 'diff marked nodes'
+        root.b = '\n'.join([z.h for z in aList]) + '\n'
+        n = 0
+        while len(aList) > 1:
+            n += 1
+            p1, p2 = aList[0], aList[1]
+            aList = aList[1:]
+            lines = _diff(p1, p2)
+            p = root.insertAsLastChild()
+            p.h = f"diff {n}"
+            p.b = f"1: {p1.h}\n2: {p2.h}\n{''.join(list(lines))}"
+            for p3 in (p1, p2):
+                clone = p3.clone()
+                clone.moveToLastChildOf(p)
+        root.expand()
+        c.p = root  # type:ignore
 
 
 # @+node:ekr.20180213104627.1: *3* diff_leo_files_helper

@@ -8,10 +8,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, cast, TYPE_CHECKING
 from leo.core import leoGlobals as g
-from leo.core.leoQt import QtCore, QtGui, Qsci, QtWidgets
-from leo.core.leoQt import ContextMenuPolicy, Key, KeyboardModifier
-from leo.core.leoQt import MouseButton, MoveMode, MoveOperation
-from leo.core.leoQt import Shadow, Shape, SliderAction, SolidLine, WindowType, WrapMode
+from PyQt6 import Qsci, QtCore, QtGui, QtWidgets
+from PyQt6.QtCore import Qt
 
 if TYPE_CHECKING:  # pragma: no cover
     from leo.core.leoCommands import Commands as Cmdr
@@ -34,6 +32,41 @@ FullWidthSelection = 0x06000
 QColor = QtGui.QColor
 QFontMetrics = QtGui.QFontMetrics
 # @-<< qt_text imports & annotations>>
+
+
+def pythonIndexToQt(s: str, i: int) -> int:
+    """
+    Convert a Python code-point index into a Qt UTF-16 code-unit offset.
+
+    QTextCursor.position()/setPosition() measure positions in UTF-16 code
+    units, but Leo's core uses Python code-point indices everywhere.
+    Astral-plane characters (e.g. emoji) occupy 2 code units but 1 code
+    point, so indices must be translated at the Qt boundary.
+    """
+    if i <= 0:
+        return 0
+    n = len(s)
+    if i >= n:
+        return len(s.encode('utf-16-le')) // 2
+    return len(s[:i].encode('utf-16-le')) // 2
+
+
+def qtIndexToPython(s: str, i: int) -> int:
+    """
+    Convert a Qt UTF-16 code-unit offset into a Python code-point index.
+
+    Offsets that fall inside a surrogate pair snap to the start of the
+    corresponding code point.
+    """
+    if i <= 0:
+        return 0
+    utf16 = 0
+    for idx, ch in enumerate(s):
+        width = 2 if ord(ch) > 0xFFFF else 1
+        if utf16 + width > i:
+            return idx
+        utf16 += width
+    return len(s)
 
 
 # @+others
@@ -139,7 +172,7 @@ The color of the guideline is set based on the current text color.
 
 
 @g.command('help-for-right-margin-guide')
-def helpForRMarginGuides(self, event=None):
+def helpForRMarginGuides(self: Any, event: QEvent | None = None) -> None:
     """Displays settings used by right margin guide lines."""
     self.c.putHelpFor(rmargin_doc)
 
@@ -204,7 +237,9 @@ class QTextMixin:
         """
         # #4785: Do not delete this method. It is essential!
         w = self
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
+        u = c.undoer
         tree = c.frame.tree
         if w.changingText:
             return
@@ -212,25 +247,12 @@ class QTextMixin:
             return
         if not p:
             return
-        newInsert = w.getInsertPoint()
-        newSel = w.getSelectionRange()
-        newText = w.getAllText()  # Converts to unicode.
-        # Get the previous values from the VNode.
         oldText = p.b
-        if oldText == newText:
+        if oldText == w.getAllText():
             return
         i, j = p.v.selectionStart, p.v.selectionLength
         oldSel = (i, i + j)
-        c.undoer.doTyping(
-            p,
-            'Typing',
-            oldText,
-            newText,
-            oldSel=oldSel,
-            oldYview=None,
-            newInsert=newInsert,
-            newSel=newSel,
-        )
+        u.type_text(p, oldIns=i, oldSel=oldSel, oldText=oldText, w=w)
 
     # @+node:ekr.20140901122110.18734: *3* QTextMixin.Generic high-level interface
     # These call only wrapper methods.
@@ -259,7 +281,7 @@ class QTextMixin:
             QtWidgets.QLineEdit,
             QtWidgets.QTextEdit,
         ]
-        if Qsci:
+        if Qsci:  # ty:ignore
             classes.append(Qsci.QsciScintilla)
         assert isinstance(self.widget, tuple(classes)), self.widget
         QtWidgets.QTextBrowser.setFocus(self.widget)
@@ -456,28 +478,24 @@ class QLineEditWrapper(QTextMixin):
             g.app.gui.set_focus(self.c, self.widget)
 
     # @+node:ekr.20110605121601.18129: *4* QLineEditWrapper.setInsertPoint
-    def setInsertPoint(self, i: int, s: str | None = None) -> None:
+    def setInsertPoint(self, i: int) -> None:
         """QHeadlineWrapper."""
         if not self.check():
             return
         w = self.widget
-        if s is None:
-            s = w.text()
+        s = w.text()
         i = max(0, min(i, len(s)))
         w.setCursorPosition(i)
 
     # @+node:ekr.20110605121601.18130: *4* QLineEditWrapper.setSelectionRange
-    def setSelectionRange(
-        self, i: int, j: int, insert: int | None = None, s: str | None = None
-    ) -> None:
+    def setSelectionRange(self, i: int, j: int, insert: int | None = None) -> None:
         """QHeadlineWrapper."""
         if not self.check():
             return
         w = self.widget
         if i > j:
             i, j = j, i
-        if s is None:
-            s = w.text()
+        s = w.text()
         n = len(s)
         i = max(0, min(i, n))
         j = max(0, min(j, n))
@@ -512,11 +530,9 @@ class LeoLineTextWidget(QtWidgets.QFrame):
         """Ctor for LineTextWidget."""
         super().__init__(*args)
         self.c = c
-        Raised = Shadow.Raised
-        NoFrame = Shape.NoFrame
-        self.setFrameStyle(Raised)
+        self.setFrameStyle(e.Shadow.Raised)
         self.edit = e  # A QTextEdit
-        e.setFrameStyle(NoFrame)
+        e.setFrameStyle(e.Shape.NoFrame)
         # e.setAcceptRichText(False)
         self.number_bar = NumberBar(c, e)
         hbox = QtWidgets.QHBoxLayout(self)
@@ -544,579 +560,506 @@ class LeoLineTextWidget(QtWidgets.QFrame):
 
 
 # @+node:ekr.20110605121601.18005: ** class LeoQTextBrowser (QtWidgets.QTextBrowser)
-if QtWidgets:
+class LeoQTextBrowser(QtWidgets.QTextBrowser):
+    """A subclass of QTextBrowser that overrides the mouse event handlers."""
 
-    class LeoQTextBrowser(QtWidgets.QTextBrowser):
-        """A subclass of QTextBrowser that overrides the mouse event handlers."""
+    # @+others
+    # @+node:ekr.20110605121601.18006: *3*  LeoQTextBrowser.__init__
+    def __init__(self, parent: QWidget, c: Cmdr) -> None:
+        """
+        ctor for LeoQTextBrowser class, a subclass of QtWidgets.QTextBrowser.
+        """
+        assert not hasattr(QtWidgets.QTextBrowser, 'leo_c')
+        self.leo_c = c
+        self.leo_s = ''  # The cached text.
+        self.htmlFlag = True
+        super().__init__(parent)
+        self.setCursorWidth(c.config.getInt('qt-cursor-width') or 1)
 
+        # Connect event handlers...
+        self.cursorPositionChanged.connect(self.highlightCurrentLine)
+        self.textChanged.connect(self.highlightCurrentLine)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(self.onContextMenu)
+        # This event handler is the easy way to keep track of the vertical scroll position.
+        self.leo_vsb = vsb = self.verticalScrollBar()
+        vsb.valueChanged.connect(self.onSliderChanged)
+        # For QCompleter
+        self.leo_q_completer = None
+        self.leo_options = None
+        self.leo_model = None
+
+        hl_color_setting = c.config.getString('line-highlight-color') or ''
+        hl_color = QColor(hl_color_setting)
+        self.hiliter_params: dict[str, Any] = {
+            'lastblock': -2,
+            'last_style_hash': 0,
+            'last_color_setting': hl_color_setting,
+            'last_fg': '',
+            'last_bg': '',
+            'last_hl_color': hl_color,
+        }
+
+    # @+node:ekr.20110605121601.18007: *3* LeoQTextBrowser. __repr__ & __str__
+    def __repr__(self) -> str:
+        return f"<LeoQTextBrowser: {id(self)} {self.objectName() or 'no name'}>"
+
+    __str__ = __repr__
+
+    # @+node:ekr.20110605121601.18008: *3* LeoQTextBrowser: Auto completion
+    # @+node:ekr.20110605121601.18009: *4* class LeoQListWidget(QListWidget)
+    class LeoQListWidget(QtWidgets.QListWidget):
         # @+others
-        # @+node:ekr.20110605121601.18006: *3*  LeoQTextBrowser.__init__
-        def __init__(self, parent: QWidget, c: Cmdr) -> None:
-            """
-            ctor for LeoQTextBrowser class, a subclass of QtWidgets.QTextBrowser.
-            """
-            assert not hasattr(QtWidgets.QTextBrowser, 'leo_c')
+        # @+node:ekr.20110605121601.18010: *5* LeoQListWidget.ctor
+        def __init__(self, c: Cmdr) -> None:
+            """ctor for LeoQListWidget class"""
+            super().__init__()
+            self.setWindowFlags(Qt.WindowType.Popup | self.windowFlags())
+
+            # Inject leo_c into this class, a QtWidgets.QTextBrowser
             self.leo_c = c
-            self.leo_s = ''  # The cached text.
-            self.htmlFlag = True
-            super().__init__(parent)
-            self.setCursorWidth(c.config.getInt('qt-cursor-width') or 1)
+            self.itemClicked.connect(self.select_callback)
 
-            # Connect event handlers...
-            self.cursorPositionChanged.connect(self.highlightCurrentLine)
-            self.textChanged.connect(self.highlightCurrentLine)
-            self.setContextMenuPolicy(ContextMenuPolicy.CustomContextMenu)
-            self.customContextMenuRequested.connect(self.onContextMenu)
-            # This event handler is the easy way to keep track of the vertical scroll position.
-            self.leo_vsb = vsb = self.verticalScrollBar()
-            vsb.valueChanged.connect(self.onSliderChanged)
-            # For QCompleter
-            self.leo_q_completer = None
-            self.leo_options = None
-            self.leo_model = None
+        # @+node:ekr.20110605121601.18011: *5* LeoQListWidget.closeEvent
+        def closeEvent(self, event: QEvent) -> None:
+            """Kill completion and close the window."""
+            self.leo_c.k.autoCompleter.abort()
 
-            hl_color_setting = c.config.getString('line-highlight-color') or ''
-            hl_color = QColor(hl_color_setting)
-            self.hiliter_params: dict[str, Any] = {
-                'lastblock': -2,
-                'last_style_hash': 0,
-                'last_color_setting': hl_color_setting,
-                'last_fg': '',
-                'last_bg': '',
-                'last_hl_color': hl_color,
-            }
-
-        # @+node:ekr.20110605121601.18007: *3* LeoQTextBrowser. __repr__ & __str__
-        def __repr__(self) -> str:
-            return f"<LeoQTextBrowser: {id(self)} {self.objectName() or 'no name'}>"
-
-        __str__ = __repr__
-
-        # @+node:ekr.20110605121601.18008: *3* LeoQTextBrowser: Auto completion
-        # @+node:ekr.20110605121601.18009: *4* class LeoQListWidget(QListWidget)
-        class LeoQListWidget(QtWidgets.QListWidget):
-            # @+others
-            # @+node:ekr.20110605121601.18010: *5* LeoQListWidget.ctor
-            def __init__(self, c: Cmdr) -> None:
-                """ctor for LeoQListWidget class"""
-                super().__init__()
-                self.setWindowFlags(WindowType.Popup | self.windowFlags())
-
-                # Inject leo_c into this class, a QtWidgets.QTextBrowser
-                self.leo_c = c
-                self.itemClicked.connect(self.select_callback)
-
-            # @+node:ekr.20110605121601.18011: *5* LeoQListWidget.closeEvent
-            def closeEvent(self, event: QEvent) -> None:
-                """Kill completion and close the window."""
-                self.leo_c.k.autoCompleter.abort()
-
-            # @+node:ekr.20110605121601.18012: *5* LeoQListWidget.end_completer
-            def end_completer(self) -> None:
-                """End completion."""
-                c = self.leo_c
-                c.in_qt_dialog = False
-                # This is important: it clears the autocompletion state.
-                c.k.keyboardQuit()
-                c.bodyWantsFocusNow()
-                try:
-                    self.deleteLater()
-                except RuntimeError:
-                    # Avoid bug 1338773: Autocompleter error
-                    pass
-
-            # @+node:ekr.20141024170936.7: *5* LeoQListWidget.get_selection
-            def get_selection(self) -> str:
-                """Return the presently selected item's text."""
-                return self.currentItem().text()
-
-            # @+node:ekr.20110605121601.18013: *5* LeoQListWidget.keyPressEvent
-            def keyPressEvent(self, event: QKeyEvent) -> None:
-                """Handle a key event from QListWidget."""
-                c = self.leo_c
-                w = c.frame.body.wrapper
-                key = event.key()
-                if event.modifiers() != KeyboardModifier.NoModifier and not event.text():
-                    # A modifier key on it's own.
-                    pass
-                elif key in (Key.Key_Up, Key.Key_Down):
-                    QtWidgets.QListWidget.keyPressEvent(self, event)
-                elif key == Key.Key_Tab:
-                    self.tab_callback()
-                elif key in (Key.Key_Enter, Key.Key_Return):
-                    self.select_callback()
-                else:
-                    # Pass all other keys to the autocompleter via the event filter.
-                    w.ev_filter.eventFilter(obj=self, event=event)
-
-            # @+node:ekr.20110605121601.18014: *5* LeoQListWidget.select_callback
-            def select_callback(self) -> None:
-                """
-                Called when user selects an item in the QListWidget.
-                """
-                c = self.leo_c
-                p = c.p
-                w = c.k.autoCompleter.w or c.frame.body.wrapper
-                oldSel = w.getSelectionRange()
-                oldText = w.getAllText()
-                # Replace the tail of the prefix with the completion.
-                completion = self.currentItem().text()
-                prefix = c.k.autoCompleter.get_autocompleter_prefix()
-                parts = prefix.split('.')
-                if len(parts) > 1:
-                    tail = parts[-1]
-                else:
-                    tail = prefix
-                if tail != completion:
-                    j = w.getInsertPoint()
-                    i = j - len(tail)
-                    w.delete(i, j)
-                    w.insert(i, completion)
-                    j = i + len(completion)
-                    c.setChanged()
-                    w.setInsertPoint(j)
-                    c.undoer.doTyping(
-                        p,
-                        'Typing',
-                        oldText,
-                        newText=w.getAllText(),
-                        newInsert=w.getInsertPoint(),
-                        newSel=w.getSelectionRange(),
-                        oldSel=oldSel,
-                    )
-                self.end_completer()
-
-            # @+node:tbrown.20111011094944.27031: *5* LeoQListWidget.tab_callback
-            def tab_callback(self) -> None:
-                """Called when user hits tab on an item in the QListWidget."""
-                c = self.leo_c
-                w = c.k.autoCompleter.w or c.frame.body.wrapper  # 2014/09/19
-                if w is None:
-                    return
-                # Replace the tail of the prefix with the completion.
-                prefix = c.k.autoCompleter.get_autocompleter_prefix()
-                parts = prefix.split('.')
-                if len(parts) < 2:
-                    return
-                i = j = w.getInsertPoint()
-                s = w.getAllText()
-                while 0 <= i < len(s) and s[i] != '.':
-                    i -= 1
-                i += 1
-                if j > i:
-                    w.delete(i, j)
-                w.setInsertPoint(i)
-                c.k.autoCompleter.compute_completion_list()
-
-            # @+node:ekr.20110605121601.18015: *5* LeoQListWidget.set_position
-            def set_position(self, c: Cmdr) -> None:
-                """Set the position of the QListWidget."""
-
-                def to_global(obj: QObject, pt: QPoint) -> QPoint:
-                    """Convert pt from obj's local coordinates to global coordinates."""
-                    return obj.mapToGlobal(pt)
-
-                c = self.leo_c
-                w = c.frame.body.wrapper.widget
-                vp = self.viewport()
-                assert vp is not None
-                r = w.cursorRect()
-                geom = self.geometry()  # In viewport coordinates.
-                gr_topLeft = to_global(w, r.topLeft())
-                gg_topLeft = to_global(vp, geom.topLeft())
-                delta_x = gr_topLeft.x() - gg_topLeft.x()
-                delta_y = gr_topLeft.y() - gg_topLeft.y()
-                # These offset are reasonable. Perhaps they should depend on font size.
-                x_offset, y_offset = 10, 60
-                # Compute the new geometry, setting the size by hand.
-                geom2_topLeft = QtCore.QPoint(
-                    geom.x() + delta_x + x_offset, geom.y() + delta_y + y_offset
-                )
-                geom2_size = QtCore.QSize(400, 100)
-                geom2 = QtCore.QRect(geom2_topLeft, geom2_size)
-                self.setGeometry(geom2)
-
-            # @+node:ekr.20110605121601.18016: *5* LeoQListWidget.show_completions
-            def show_completions(self, aList: list[str]) -> None:
-                """Set the QListView contents to aList."""
-                self.clear()
-                self.addItems(aList)
-                self.setCurrentRow(0)
-                self.activateWindow()
-                self.setFocus()
-
-            # @-others
-
-        # @+node:ekr.20110605121601.18017: *4* LeoQTextBrowser.init_completer
-        def init_completer(self, options: list[str]) -> LeoQListWidget:
-            """Connect a QCompleter."""
-            c = self.leo_c
-            self.leo_qc = qc = self.LeoQListWidget(c)
-            # Move the window near the body pane's cursor.
-            qc.set_position(c)
-            # Show the initial completions.
-            c.in_qt_dialog = True
-            qc.show()
-            qc.activateWindow()
-            c.widgetWantsFocusNow(qc)
-            qc.show_completions(options)
-            return qc
-
-        # @+node:ekr.20110605121601.18018: *4* LeoQTextBrowser.redirections to LeoQListWidget
+        # @+node:ekr.20110605121601.18012: *5* LeoQListWidget.end_completer
         def end_completer(self) -> None:
-            if hasattr(self, 'leo_qc'):
-                self.leo_qc.end_completer()
-                delattr(self, 'leo_qc')
-
-        def show_completions(self, aList: list) -> None:
-            if hasattr(self, 'leo_qc'):
-                self.leo_qc.show_completions(aList)
-
-        # @+node:tom.20210827230127.1: *3* LeoQTextBrowser: Highlight Current Line
-        # @+node:tom.20210827225119.3: *4* LeoQTextBrowser.parse_css
-        # @@language python
-        @staticmethod
-        def parse_css(css_string: str, clas: str = '') -> tuple[str, str]:
-            """Extract colors from a css stylesheet string.
-
-            This is an extremely simple-minded function. It assumes
-            that no quotation marks are being used, and that the
-            first block in braces with the name clas is the controlling
-            css for our widget.
-
-            Returns a tuple of strings (color, background).
-            """
-            # Get first block with name matching "clas'
-            block = css_string.split(clas, 1)
-            block = block[1].split('{', 1)
-            block = block[1].split('}', 1)
-
-            # Split into styles separated by ";"
-            styles = block[0].split(';')
-
-            # Split into fields separated by ":"
-            fields = [style.split(':') for style in styles if style.strip()]
-
-            # Only get fields whose names are "color" and "background"
-            color = bg = ''
-            for style, val in fields:
-                style = style.strip()
-                if style == 'color':
-                    color = val.strip()
-                elif style == 'background':
-                    bg = val.strip()
-                if color and bg:
-                    break
-            return color, bg
-
-        # @+node:tom.20210827225119.4: *4* LeoQTextBrowser.assign_bg
-        # @@language python
-        @staticmethod
-        def assign_bg(fg: str) -> QColor:
-            """If fg or bg colors are missing, assign
-            reasonable values.  Can happen with incorrectly
-            constructed themes, or no-theme color schemes.
-
-            Intended to be called when bg color is missing.
-
-            RETURNS
-            a QColor object for the background color
-            """
-            if not fg:
-                fg = 'black'  # QTextEdit default
-                bg = 'white'  # QTextEdit default
-            if fg == 'black':
-                bg = 'white'  # QTextEdit default
-            else:
-                fg_color = QColor(fg)
-                h, s, v, a = fg_color.getHsv()
-                if v < 128:  # dark foreground
-                    bg = 'white'
-                else:
-                    bg = 'black'
-            return QColor(bg)
-
-        # @+node:tom.20210827225119.5: *4* LeoQTextBrowser.calc_hl
-        # @@language python
-        @staticmethod
-        def calc_hl(palette: QtGui.QPalette) -> QColor:
-            """Return the line highlight color.
-
-            ARGUMENT
-            palette -- a QPalette object for the body
-
-            RETURNS
-            a QColor object for the highlight color
-            """
-            fg = palette.text().color()
-            bg = palette.window().color()
-            hsv_fg = fg.getHsv()
-            hsv_bg = bg.getHsv()
-            v_fg = hsv_fg[2]
-            v_bg = hsv_bg[2]
-            if v_fg < v_bg:
-                hl = bg.darker(110)
-            else:
-                if v_bg < 20:
-                    hl = QColor(bg)
-                    hl.setHsv(360, 0, 30, hsv_bg[3])
-                else:
-                    hl = bg.lighter(140)
-            return hl
-
-        # @+node:tom.20210827225119.2: *4* LeoQTextBrowser.highlightCurrentLine
-        # @@language python
-        def highlightCurrentLine(self) -> None:
-            """Highlight cursor line."""
+            """End completion."""
             c = self.leo_c
-            params = self.hiliter_params
-            editor = c.frame.body.wrapper.widget
+            c.in_qt_dialog = False
+            # This is important: it clears the autocompletion state.
+            c.k.keyboardQuit()
+            c.bodyWantsFocusNow()
+            try:
+                self.deleteLater()
+            except RuntimeError:
+                # Avoid bug 1338773: Autocompleter error
+                pass
 
-            # #3948: The following code applies only to Qt.
-            if not isinstance(editor, QtWidgets.QTextBrowser):
-                return
+        # @+node:ekr.20141024170936.7: *5* LeoQListWidget.get_selection
+        def get_selection(self) -> str:
+            """Return the presently selected item's text."""
+            return self.currentItem().text()
 
-            if not c.config.getBool('highlight-body-line', True):
-                editor.setExtraSelections([])
-                return
-
-            curs = editor.textCursor()
-            blocknum = curs.blockNumber()
-
-            # Some cursor movements don't change the line: ignore them
-            #    if blocknum == params['lastblock'] and blocknum > 0:
-            #        return
-
-            if blocknum == 0:  # invalid position
-                blocknum = 1
-            params['lastblock'] = blocknum
-
-            hl_color = params['last_hl_color']
-
-            # @+<< Recalculate Color >>
-            # @+node:tom.20210909124441.1: *5* << Recalculate Color >>
-            config_setting = c.config.getString('line-highlight-color') or ''
-            config_setting = (
-                config_setting.replace("'", '').replace('"', '').lower().replace('none', '')
-            )
-
-            last_color_setting = params['last_color_setting']
-            config_setting_changed = config_setting != last_color_setting
-
-            if config_setting:
-                if config_setting_changed:
-                    hl_color = QColor(config_setting)
-                    params['last_hl_color'] = hl_color
-                    params['last_color_setting'] = config_setting
-                else:
-                    hl_color = params['last_hl_color']
+        # @+node:ekr.20110605121601.18013: *5* LeoQListWidget.keyPressEvent
+        def keyPressEvent(self, event: QKeyEvent) -> None:
+            """
+            Handle a key event from QListWidget, used only in completer popups.
+            """
+            # Neither the QKeyEvent nor g.app.gui.get_focus indicate the previously-active
+            # pane, so this kind of completion will only work in body text.
+            c = self.leo_c
+            w = c.frame.body.wrapper
+            key = event.key()
+            if event.modifiers() != Qt.KeyboardModifier.NoModifier and not event.text():
+                pass  # A modifier key on it's own.
+            elif key in (Qt.Key.Key_Up, Qt.Key.Key_Down):
+                QtWidgets.QListWidget.keyPressEvent(self, event)
+            elif key == Qt.Key.Key_Tab:
+                self.tab_callback()
+            elif key in (Qt.Key.Key_Enter, Qt.Key.Key_Return):
+                self.select_callback()
             else:
-                # Get current colors from the body editor widget
-                wrapper = c.frame.body.wrapper
-                w = wrapper.widget
-                palette = w.viewport().palette()
+                # Pass all other keys to the autocompleter via the event filter.
+                w.ev_filter.eventFilter(obj=self, event=event)
 
-                fg_hex = palette.text().color().rgb()
-                bg_hex = palette.window().color().rgb()
-                fg = f'#{fg_hex:x}'
-                bg = f'#{bg_hex:x}'
-
-                if params['last_fg'] != fg or params['last_bg'] != bg:
-                    # bg_color = QColor(bg) if bg else self.assign_bg(fg)
-                    hl_color = self.calc_hl(palette)
-                    params['last_hl_color'] = hl_color
-                    params['last_fg'] = fg
-                    params['last_bg'] = bg
-            # @-<< Recalculate Color >>
-            # @+<< Apply Highlight >>
-            # @+node:tom.20210909124551.1: *5* << Apply Highlight >>
-            # Based on code from
-            # https://doc.qt.io/qt-5/qtwidgets-widgets-codeeditor-example.html
-
-            selection = editor.ExtraSelection()
-            selection.format.setBackground(hl_color)
-            selection.format.setProperty(FullWidthSelection, True)
-            selection.cursor = curs
-            selection.cursor.clearSelection()
-
-            editor.setExtraSelections([selection])
-            # @-<< Apply Highlight >>
-
-        # @+node:ekr.20141103061944.31: *3* LeoQTextBrowser.get/setXScrollPosition
-        def getXScrollPosition(self) -> int:
-            """Get the horizontal scrollbar position."""
-            w = self
-            sb = w.horizontalScrollBar()
-            pos = sb.sliderPosition()
-            return pos
-
-        def setXScrollPosition(self, pos: int) -> None:
-            """Set the position of the horizontal scrollbar."""
-            if pos is not None:
-                w = self
-                sb = w.horizontalScrollBar()
-                sb.setSliderPosition(pos)
-
-        # @+node:ekr.20111002125540.7021: *3* LeoQTextBrowser.get/setYScrollPosition
-        def getYScrollPosition(self) -> int:
-            """Get the vertical scrollbar position."""
-            w = self
-            sb = w.verticalScrollBar()
-            pos = sb.sliderPosition()
-            return pos
-
-        def setYScrollPosition(self, pos: int) -> None:
-            """Set the position of the vertical scrollbar."""
-            w = self
-            if pos is None:
-                pos = 0
-            sb = w.verticalScrollBar()
-            sb.setSliderPosition(pos)
-
-        # @+node:ekr.20110605121601.18019: *3* LeoQTextBrowser.leo_dumpButton
-        def leo_dumpButton(self, event: LeoKeyEvent | None, tag: str) -> str:
-            if not event:
-                return ''
-            button = event.button()
-            table = (
-                (MouseButton.NoButton,     'no button'),
-                (MouseButton.LeftButton,   'left-button'),
-                (MouseButton.RightButton,  'right-button'),
-                (MouseButton.MiddleButton, 'middle-button'),
-            )  # fmt: skip
-            for val, s in table:
-                if button == val:
-                    kind = s
-                    break
-            else:
-                kind = f"unknown: {repr(button)}"
-            return kind
-
-        # @+node:ekr.20200304130514.1: *3* LeoQTextBrowser.onContextMenu
-        def onContextMenu(self, point: QPoint) -> None:
-            """LeoQTextBrowser: Callback for customContextMenuRequested events."""
-            # #1286.
-            c, w = self.leo_c, self
-            g.app.gui.onContextMenu(c, w, point)
-
-        # @+node:ekr.20120925061642.13506: *3* LeoQTextBrowser.onSliderChanged
-        def onSliderChanged(self, arg: int) -> None:
-            """Handle a Qt onSliderChanged event."""
+        # @+node:ekr.20110605121601.18014: *5* LeoQListWidget.select_callback
+        def select_callback(self) -> None:
+            """
+            Called when user selects an item in the QListWidget.
+            """
             c = self.leo_c
             p = c.p
-            # Careful: changing nodes changes the scrollbars.
-            if hasattr(c.frame.tree, 'tree_select_lockout'):
-                if c.frame.tree.tree_select_lockout:
-                    return
-            # Only scrolling in the body pane should set v.scrollBarSpot.
-            if not c.frame.body or self != c.frame.body.wrapper.widget:
-                return
-            if p:
-                p.v.scrollBarSpot = arg
-
-        # @+node:ekr.20201204172235.1: *3* LeoQTextBrowser.paintEvent
-        leo_cursor_width = 0
-
-        leo_vim_mode: bool | None = None
-
-        def paintEvent(self, event: QPaintEvent) -> None:
-            """
-            LeoQTextBrowser.paintEvent.
-
-            New in Leo 6.4: Draw a box around the cursor in command mode.
-                            This is as close as possible to vim's look.
-            New in Leo 6.6.2: Draw right margin guideline.
-            """
-            # pylint: disable = too-many-locals
-            c, vc, w = self.leo_c, self.leo_c.vimCommands, self
-            if w == getattr(c.frame.body, 'widget', None) and c.config.getBool(
-                'show-rmargin-guide'
-            ):
-                # @+<< paint margin guides >>
-                # @+node:tom.20220423204906.1: *4* << paint margin guides  >>
-                # based on https://stackoverflow.com/questions/30371613
-                # draw-vertical-lines-on-qtextedit-in-pyqt
-                # Honor @pagewidth directive if any
-                rcol = c.getPageWidth(c.p) or c.config.getInt('rguide-col', 80)
-                vp = w.viewport()
-                palette = vp.palette()
-                font = w.document().defaultFont()
-                fm = QFontMetrics(font)
-                rmargin = fm.horizontalAdvance('9' * rcol) + 2
-                if vp.width() >= rmargin:
-                    painter = QtGui.QPainter(vp)
-                    pen = QtGui.QPen(SolidLine)
-
-                    # guideline color
-                    fg = palette.text().color()
-                    bg = palette.window().color()
-                    hsv_fg = fg.getHsv()[2]
-                    hsv_bg = bg.getHsv()[2]
-                    if hsv_fg < hsv_bg:
-                        fg = fg.lighter()
-                    else:
-                        fg = fg.darker()
-                    pen.setColor(fg)
-
-                    pen.setWidth(1)
-                    painter.setPen(pen)
-                    painter.drawLine(rmargin, 0, rmargin, vp.height())
-                # @-<< paint margin guides >>
-
-            # First, call the base class paintEvent.
-            QtWidgets.QTextBrowser.paintEvent(self, event)
-
-            def set_cursor_width(width: int) -> None:
-                """Set the cursor width, but only if necessary."""
-                if self.leo_cursor_width != width:
-                    self.leo_cursor_width = width
-                    w.setCursorWidth(width)
-
-            # Are we in vim mode?
-            if self.leo_vim_mode is None:
-                self.leo_vim_mode = c.config.getBool('vim-mode', default=False)
-
-            # Are we in command mode?
-            if self.leo_vim_mode:
-                in_command = vc and vc.state == 'normal'  # vim mode.
+            u = c.undoer
+            w = c.k.autoCompleter.w or c.frame.body.wrapper
+            oldIns = w.getInsertPoint()
+            oldSel = w.getSelectionRange()
+            oldText = w.getAllText()
+            # Replace the tail of the prefix with the completion.
+            completion = self.currentItem().text()
+            prefix = c.k.autoCompleter.get_autocompleter_prefix()
+            parts = prefix.split('.')
+            if len(parts) > 1:
+                tail = parts[-1]
             else:
-                in_command = c.k.unboundKeyAction == 'command'  # vim emulation.
+                tail = prefix
+            if tail != completion:
+                j = w.getInsertPoint()
+                i = j - len(tail)
+                w.delete(i, j)
+                w.insert(i, completion)
+                j = i + len(completion)
+                c.setChanged()
+                w.setInsertPoint(j)
+                u.type_text(p, oldIns=oldIns, oldSel=oldSel, oldText=oldText, w=w)
+            self.end_completer()
 
-            # Draw the box only in command mode, when w is the body pane, with focus.
-            if not in_command or w != c.frame.body.widget or w != g.app.gui.get_focus():
-                set_cursor_width(c.config.getInt('qt-cursor-width') or 1)
+        # @+node:tbrown.20111011094944.27031: *5* LeoQListWidget.tab_callback
+        def tab_callback(self) -> None:
+            """Called when user hits tab on an item in the QListWidget."""
+            c = self.leo_c
+            w = c.k.autoCompleter.w or c.frame.body.wrapper  # 2014/09/19
+            if w is None:
                 return
-
-            # Set the width of the cursor.
-            font = w.currentFont()
-            cursor_width = QtGui.QFontMetrics(font).averageCharWidth()
-            set_cursor_width(cursor_width)
-
-            # Draw a box around the cursor.
-            qp = QtGui.QPainter()
-            qp.begin(self.viewport())
-            qp.drawRect(w.cursorRect())
-            qp.end()
-
-        # @+node:tbrown.20130411145310.18855: *3* LeoQTextBrowser.wheelEvent
-        def wheelEvent(self, event: QWheelEvent) -> None:
-            """Handle a wheel event."""
-            if KeyboardModifier.ControlModifier & event.modifiers():
-                d = {'c': self.leo_c}
-                try:  # Qt5 or later.
-                    point = event.angleDelta()
-                    delta = point.y() or point.x()
-                except AttributeError:
-                    delta = event.delta()  # Qt4.
-                if delta < 0:
-                    zoom_out(d)
-                else:
-                    zoom_in(d)
-                event.accept()
+            # Replace the tail of the prefix with the completion.
+            prefix = c.k.autoCompleter.get_autocompleter_prefix()
+            parts = prefix.split('.')
+            if len(parts) < 2:
                 return
-            QtWidgets.QTextBrowser.wheelEvent(self, event)
+            i = j = w.getInsertPoint()
+            s = w.getAllText()
+            while 0 <= i < len(s) and s[i] != '.':
+                i -= 1
+            i += 1
+            if j > i:
+                w.delete(i, j)
+            w.setInsertPoint(i)
+            c.k.autoCompleter.compute_completion_list()
+
+        # @+node:ekr.20110605121601.18015: *5* LeoQListWidget.set_position
+        def set_position(self, c: Cmdr) -> None:
+            """Set the position of the QListWidget."""
+
+            def to_global(obj: QObject, pt: QPoint) -> QPoint:
+                """Convert pt from obj's local coordinates to global coordinates."""
+                return obj.mapToGlobal(pt)
+
+            c = self.leo_c
+            w = c.frame.body.wrapper.widget
+            vp = self.viewport()
+            assert vp is not None
+            r = w.cursorRect()
+            geom = self.geometry()  # In viewport coordinates.
+            gr_topLeft = to_global(w, r.topLeft())
+            gg_topLeft = to_global(vp, geom.topLeft())
+            delta_x = gr_topLeft.x() - gg_topLeft.x()
+            delta_y = gr_topLeft.y() - gg_topLeft.y()
+            # These offset are reasonable. Perhaps they should depend on font size.
+            x_offset, y_offset = 10, 60
+            # Compute the new geometry, setting the size by hand.
+            geom2_topLeft = QtCore.QPoint(
+                geom.x() + delta_x + x_offset, geom.y() + delta_y + y_offset
+            )
+            geom2_size = QtCore.QSize(400, 100)
+            geom2 = QtCore.QRect(geom2_topLeft, geom2_size)
+            self.setGeometry(geom2)
+
+        # @+node:ekr.20110605121601.18016: *5* LeoQListWidget.show_completions
+        def show_completions(self, aList: list[str]) -> None:
+            """Set the QListView contents to aList."""
+            self.clear()
+            self.addItems(aList)
+            self.setCurrentRow(0)
+            self.activateWindow()
+            self.setFocus()
 
         # @-others
+
+    # @+node:ekr.20110605121601.18017: *4* LeoQTextBrowser.init_completer
+    def init_completer(self, options: list[str]) -> LeoQListWidget:
+        """Connect a QCompleter."""
+        c = self.leo_c
+        self.leo_qc = qc = self.LeoQListWidget(c)
+        # Move the window near the body pane's cursor.
+        qc.set_position(c)
+        # Show the initial completions.
+        c.in_qt_dialog = True
+        qc.show()
+        qc.activateWindow()
+        c.widgetWantsFocusNow(qc)
+        qc.show_completions(options)
+        return qc
+
+    # @+node:ekr.20110605121601.18018: *4* LeoQTextBrowser.redirections to LeoQListWidget
+    def end_completer(self) -> None:
+        if hasattr(self, 'leo_qc'):
+            self.leo_qc.end_completer()
+            delattr(self, 'leo_qc')
+
+    def show_completions(self, aList: list) -> None:
+        if hasattr(self, 'leo_qc'):
+            self.leo_qc.show_completions(aList)
+
+    # @+node:tom.20210827230127.1: *3* LeoQTextBrowser: Highlight Current Line
+    # @+node:tom.20210827225119.3: *4* LeoQTextBrowser.parse_css
+    # @@language python
+    @staticmethod
+    def parse_css(css_string: str, clas: str = '') -> tuple[str, str]:
+        """Extract colors from a css stylesheet string.
+
+        This is an extremely simple-minded function. It assumes
+        that no quotation marks are being used, and that the
+        first block in braces with the name clas is the controlling
+        css for our widget.
+
+        Returns a tuple of strings (color, background).
+        """
+        # Get first block with name matching "clas'
+        block = css_string.split(clas, 1)
+        block = block[1].split('{', 1)
+        block = block[1].split('}', 1)
+
+        # Split into styles separated by ";"
+        styles = block[0].split(';')
+
+        # Split into fields separated by ":"
+        fields = [style.split(':') for style in styles if style.strip()]
+
+        # Only get fields whose names are "color" and "background"
+        color = bg = ''
+        for style, val in fields:
+            style = style.strip()
+            if style == 'color':
+                color = val.strip()
+            elif style == 'background':
+                bg = val.strip()
+            if color and bg:
+                break
+        return color, bg
+
+    # @+node:tom.20210827225119.4: *4* LeoQTextBrowser.assign_bg
+    # @@language python
+    @staticmethod
+    def assign_bg(fg: str) -> QColor:
+        """If fg or bg colors are missing, assign
+        reasonable values.  Can happen with incorrectly
+        constructed themes, or no-theme color schemes.
+
+        Intended to be called when bg color is missing.
+
+        RETURNS
+        a QColor object for the background color
+        """
+        if not fg:
+            fg = 'black'  # QTextEdit default
+            bg = 'white'  # QTextEdit default
+        if fg == 'black':
+            bg = 'white'  # QTextEdit default
+        else:
+            fg_color = QColor(fg)
+            h, s, v, a = fg_color.getHsv()
+            if v < 128:  # dark foreground
+                bg = 'white'
+            else:
+                bg = 'black'
+        return QColor(bg)
+
+    # @+node:tom.20210827225119.5: *4* LeoQTextBrowser.calc_hl
+    # @@language python
+    @staticmethod
+    def calc_hl(palette: QtGui.QPalette) -> QColor:
+        """Return the line highlight color.
+
+        ARGUMENT
+        palette -- a QPalette object for the body
+
+        RETURNS
+        a QColor object for the highlight color
+        """
+        fg = palette.text().color()
+        bg = palette.window().color()
+        hsv_fg = fg.getHsv()
+        hsv_bg = bg.getHsv()
+        v_fg = hsv_fg[2]
+        v_bg = hsv_bg[2]
+        if v_fg < v_bg:
+            hl = bg.darker(110)
+        else:
+            if v_bg < 20:
+                hl = QColor(bg)
+                hl.setHsv(360, 0, 30, hsv_bg[3])
+            else:
+                hl = bg.lighter(140)
+        return hl
+
+    # @+node:tom.20210827225119.2: *4* LeoQTextBrowser.highlightCurrentLine
+    # @@language python
+    def highlightCurrentLine(self) -> None:
+        """Highlight cursor line."""
+        c = self.leo_c
+        params = self.hiliter_params
+        editor = c.frame.body.wrapper.widget
+
+        # #3948: The following code applies only to Qt.
+        if not isinstance(editor, QtWidgets.QTextBrowser):
+            return
+
+        if not c.config.getBool('highlight-body-line', True):
+            editor.setExtraSelections([])
+            return
+
+        curs = editor.textCursor()
+        blocknum = curs.blockNumber()
+
+        # Some cursor movements don't change the line: ignore them
+        #    if blocknum == params['lastblock'] and blocknum > 0:
+        #        return
+
+        if blocknum == 0:  # invalid position
+            blocknum = 1
+        params['lastblock'] = blocknum
+
+        hl_color = params['last_hl_color']
+
+        # @+<< Recalculate Color >>
+        # @+node:tom.20210909124441.1: *5* << Recalculate Color >>
+        config_setting = c.config.getString('line-highlight-color') or ''
+        config_setting = (
+            config_setting.replace("'", '').replace('"', '').lower().replace('none', '')
+        )
+
+        last_color_setting = params['last_color_setting']
+        config_setting_changed = config_setting != last_color_setting
+
+        if config_setting:
+            if config_setting_changed:
+                hl_color = QColor(config_setting)
+                params['last_hl_color'] = hl_color
+                params['last_color_setting'] = config_setting
+            else:
+                hl_color = params['last_hl_color']
+        else:
+            # Get current colors from the body editor widget
+            wrapper = c.frame.body.wrapper
+            w = wrapper.widget
+            palette = w.viewport().palette()
+
+            fg_hex = palette.text().color().rgb()
+            bg_hex = palette.window().color().rgb()
+            fg = f'#{fg_hex:x}'
+            bg = f'#{bg_hex:x}'
+
+            if params['last_fg'] != fg or params['last_bg'] != bg:
+                # bg_color = QColor(bg) if bg else self.assign_bg(fg)
+                hl_color = self.calc_hl(palette)
+                params['last_hl_color'] = hl_color
+                params['last_fg'] = fg
+                params['last_bg'] = bg
+        # @-<< Recalculate Color >>
+        # @+<< Apply Highlight >>
+        # @+node:tom.20210909124551.1: *5* << Apply Highlight >>
+        # Based on code from
+        # https://doc.qt.io/qt-5/qtwidgets-widgets-codeeditor-example.html
+
+        selection = editor.ExtraSelection()
+        selection.format.setBackground(hl_color)
+        selection.format.setProperty(FullWidthSelection, True)
+        selection.cursor = curs
+        selection.cursor.clearSelection()
+
+        editor.setExtraSelections([selection])
+        # @-<< Apply Highlight >>
+
+    # @+node:ekr.20141103061944.31: *3* LeoQTextBrowser.get/setXScrollPosition
+    def getXScrollPosition(self) -> int:
+        """Get the horizontal scrollbar position."""
+        w = self
+        sb = w.horizontalScrollBar()
+        pos = sb.sliderPosition()
+        return pos
+
+    def setXScrollPosition(self, pos: int) -> None:
+        """Set the position of the horizontal scrollbar."""
+        if pos is not None:
+            w = self
+            sb = w.horizontalScrollBar()
+            sb.setSliderPosition(pos)
+
+    # @+node:ekr.20111002125540.7021: *3* LeoQTextBrowser.get/setYScrollPosition
+    def getYScrollPosition(self) -> int:
+        """Get the vertical scrollbar position."""
+        w = self
+        sb = w.verticalScrollBar()
+        pos = sb.sliderPosition()
+        return pos
+
+    def setYScrollPosition(self, pos: int) -> None:
+        """Set the position of the vertical scrollbar."""
+        w = self
+        if pos is None:
+            pos = 0
+        sb = w.verticalScrollBar()
+        sb.setSliderPosition(pos)
+
+    # @+node:ekr.20200304130514.1: *3* LeoQTextBrowser.onContextMenu
+    def onContextMenu(self, point: QPoint) -> None:
+        """LeoQTextBrowser: Callback for customContextMenuRequested events."""
+        # #1286.
+        w = self
+        c = w.leo_c
+        g.app.gui.onContextMenu(c, w, point)
+
+    # @+node:ekr.20120925061642.13506: *3* LeoQTextBrowser.onSliderChanged
+    def onSliderChanged(self, arg: int) -> None:
+        """Handle a Qt onSliderChanged event."""
+        c = self.leo_c
+        p = c.p
+        # Careful: changing nodes changes the scrollbars.
+        if hasattr(c.frame.tree, 'tree_select_lockout'):
+            if c.frame.tree.tree_select_lockout:
+                return
+        # Only scrolling in the body pane should set v.scrollBarSpot.
+        if not c.frame.body or self != c.frame.body.wrapper.widget:
+            return
+        if p:
+            p.v.scrollBarSpot = arg
+
+    # @+node:ekr.20201204172235.1: *3* LeoQTextBrowser.paintEvent
+    leo_cursor_width = 0
+
+    leo_vim_mode: bool | None = None
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        """
+        LeoQTextBrowser.paintEvent.
+
+        New in Leo 6.4: Draw a box around the cursor in command mode.
+                        This is as close as possible to vim's look.
+        New in Leo 6.6.2: Draw right margin guideline.
+        """
+        w = self
+        c = w.leo_c
+        vc = c.vimCommands
+
+        # First, call the base class paintEvent.
+        QtWidgets.QTextBrowser.paintEvent(self, event)
+
+        def set_cursor_width(width: int) -> None:
+            """Set the cursor width, but only if necessary."""
+            if self.leo_cursor_width != width:
+                self.leo_cursor_width = width
+                w.setCursorWidth(width)
+
+        # Are we in vim mode?
+        if self.leo_vim_mode is None:
+            self.leo_vim_mode = c.config.getBool('vim-mode', default=False)
+
+        # Are we in command mode?
+        if self.leo_vim_mode:
+            in_command = vc and vc.state == 'normal'  # vim mode.
+        else:
+            in_command = c.k.unboundKeyAction == 'command'  # vim emulation.
+
+        # Draw the box only in command mode, when w is the body pane, with focus.
+        if not in_command or w != c.frame.body.widget or w != g.app.gui.get_focus():
+            set_cursor_width(c.config.getInt('qt-cursor-width') or 1)
+            return
+
+        # Set the width of the cursor.
+        font = w.currentFont()
+        cursor_width = QtGui.QFontMetrics(font).averageCharWidth()
+        set_cursor_width(cursor_width)
+
+        # Draw a box around the cursor.
+        qp = QtGui.QPainter()
+        qp.begin(self.viewport())
+        qp.drawRect(w.cursorRect())
+        qp.end()
+
+    # @-others
 
 
 # @+node:ekr.20150403094706.2: ** class NumberBar(QFrame)
@@ -1334,7 +1277,8 @@ class QMinibufferWrapper(QLineEditWrapper):
             """
             assert isinstance(self, QMinibufferWrapper), self
             assert isinstance(self.widget, QtWidgets.QLineEdit), self.widget
-            c, k = self.c, self.c.k
+            c = self.c
+            k = c.k
             if not k.state.kind:
                 # c.widgetWantsFocusNow(w) # Doesn't work.
                 event2 = g.app.gui.create_key_event(c, w=c.frame.body.wrapper)
@@ -1356,10 +1300,8 @@ class QMinibufferWrapper(QLineEditWrapper):
         # level sheet will get pushed down quite frequently.
         self.widget.setStyleSheet(self.c.frame.top.styleSheet())
 
-    def setSelectionRange(
-        self, i: int, j: int, insert: int | None = None, s: str | None = None
-    ) -> None:
-        QLineEditWrapper.setSelectionRange(self, i, j, insert, s)
+    def setSelectionRange(self, i: int, j: int, insert: int | None = None) -> None:
+        QLineEditWrapper.setSelectionRange(self, i, j, insert)
         insert = j if insert is None else insert
         if self.widget:
             self.widget._sel_and_insert = (i, j, insert)
@@ -1394,7 +1336,8 @@ class QScintillaWrapper(QTextMixin):
     # @+node:ekr.20110605121601.18106: *3* QScintillaWrapper.set_config
     def set_config(self) -> None:
         """Set QScintillaWrapper configuration options."""
-        c, w = self.c, self.widget
+        c = self.c
+        w = self.widget
         n = c.config.getInt('qt-scintilla-zoom-in')
         if n not in (None, 1, 0):
             w.zoomIn(n)
@@ -1421,7 +1364,7 @@ class QScintillaWrapper(QTextMixin):
         finally:
             self.changingText = False
 
-    # @+node:ekr.20140901062324.18594: *4* QScintillaWrapper.flashCharacter (disabled)
+    # @+node:ekr.20140901062324.18594: *4* QScintillaWrapper.flashCharacter
     def flashCharacter(
         self,
         i: int,
@@ -1430,56 +1373,7 @@ class QScintillaWrapper(QTextMixin):
         flashes: int = 2,
         delay: int = 50,
     ) -> None:
-        """Flash the character at position i."""
-        if 0:  # This causes a lot of problems: Better to use Scintilla matching.
-            # This causes problems during unit tests:
-            # The selection point isn't restored in time.
-            if g.unitTesting:
-                return
-
-            # @+others
-            # @+node:ekr.20140902084950.18635: *5* after
-            def after(func: Callable, delay: int = delay) -> None:
-                """Run func after the given delay."""
-                QtCore.QTimer.singleShot(delay, func)
-
-            # @+node:ekr.20140902084950.18636: *5* addFlashCallback
-            def addFlashCallback(self=self) -> None:
-                i = self.flashIndex
-                w = self.widget
-                self.setSelectionRange(i, i + 1)
-                if self.flashBg:
-                    w.setSelectionBackgroundColor(QtGui.QColor(self.flashBg))
-                if self.flashFg:
-                    w.setSelectionForegroundColor(QtGui.QColor(self.flashFg))
-                self.flashCount -= 1
-                after(removeFlashCallback)
-
-            # @+node:ekr.20140902084950.18637: *5* removeFlashCallback
-            def removeFlashCallback(self=self) -> None:
-                """Remove the extra selections."""
-                self.setInsertPoint(self.flashIndex)
-                w = self.widget
-                if self.flashCount > 0:
-                    after(addFlashCallback)
-                else:
-                    w.resetSelectionBackgroundColor()
-                    self.setInsertPoint(self.flashIndex1)
-                    w.setFocus()
-
-            # @-others
-            # Numbered color names don't work in Ubuntu 8.10, so...
-            if bg and bg[-1].isdigit() and bg[0] != '#':
-                bg = bg[:-1]
-            if fg and fg[-1].isdigit() and fg[0] != '#':
-                fg = fg[:-1]
-            # w = self.widget # A QsciScintilla widget.
-            self.flashCount = flashes
-            self.flashIndex1 = self.getInsertPoint()
-            self.flashIndex = i
-            self.flashBg = None if bg.lower() == 'same' else bg
-            self.flashFg = None if fg.lower() == 'same' else fg
-            addFlashCallback()
+        pass
 
     # @+node:ekr.20140901062324.18595: *4* QScintillaWrapper.get
     def get(self, i: int, j: int | None = None) -> str:
@@ -1595,7 +1489,7 @@ class QScintillaWrapper(QTextMixin):
         # w.update()
 
     # @+node:ekr.20110605121601.18114: *4* QScintillaWrapper.setInsertPoint
-    def setInsertPoint(self, i: int, s: str | None = None) -> None:
+    def setInsertPoint(self, i: int) -> None:
         """Set the insertion point in a QsciScintilla widget."""
         w = self.widget
         # w.SendScintilla(w.SCI_SETCURRENTPOS,i)
@@ -1603,9 +1497,7 @@ class QScintillaWrapper(QTextMixin):
         w.SendScintilla(w.SCI_SETSEL, i, i)
 
     # @+node:ekr.20110605121601.18115: *4* QScintillaWrapper.setSelectionRange
-    def setSelectionRange(
-        self, i: int, j: int, insert: int | None = None, s: str | None = None
-    ) -> None:
+    def setSelectionRange(self, i: int, j: int, insert: int | None = None) -> None:
         """Set the selection range in a QsciScintilla widget."""
         w = self.widget
         if insert is None:
@@ -1649,15 +1541,30 @@ class QTextEditWrapper(QTextMixin):
     # @+node:ekr.20110605121601.18076: *4* QTextEditWrapper.set_config
     def set_config(self) -> None:
         """Set configuration options for QTextEdit."""
+        c = self.c
+        p = c.p
         w = self.widget
-        w.setWordWrapMode(WrapMode.NoWrap)
+
+        # PR #5051: Like LeoQtBody.setWrap.
+        if p and not self.useScintilla:
+            wrap = c.getWrap(p)
+            policy = (
+                Qt.ScrollBarPolicy.ScrollBarAlwaysOff if wrap
+                else Qt.ScrollBarPolicy.ScrollBarAsNeeded
+            )  # fmt: skip
+            w.setHorizontalScrollBarPolicy(policy)
+            WrapMode = QtGui.QTextOption.WrapMode
+            wrap_setting = WrapMode.WrapAtWordBoundaryOrAnywhere if wrap else WrapMode.NoWrap
+            w.setWordWrapMode(wrap_setting)
+
         # tab stop in pixels - no config for this (yet)
         w.setTabStopDistance(24)
 
     # @+node:ekr.20140901062324.18566: *4* QTextEditWrapper.set_signals
     def set_signals(self) -> None:
         """Set up signals."""
-        c, name = self.c, self.name
+        c = self.c
+        name = self.name
         if name in ('body', 'rendering-pane-wrapper') or name.startswith('head'):
             # Hook up qt events.
             g.app.gui.setFilter(c, self.widget, self, tag=name)
@@ -1680,7 +1587,7 @@ class QTextEditWrapper(QTextMixin):
                 c = self.c
                 event.c = c  # PR #4827
                 # Open the url on a control-click.
-                if KeyboardModifier.ControlModifier & event.modifiers():
+                if Qt.KeyboardModifier.ControlModifier & event.modifiers():
                     g.openUrlOnClick(event)
                 else:
                     if name == 'body':
@@ -1709,6 +1616,10 @@ class QTextEditWrapper(QTextMixin):
             j = i + 1
         if i > j:
             i, j = j, i
+        # i, j are Python code-point indices; convert them to Qt offsets.
+        s = self.getAllText()
+        i_qt = pythonIndexToQt(s, i)
+        j_qt = pythonIndexToQt(s, j)
         sb = w.verticalScrollBar()
         pos = sb.sliderPosition()
         cursor = w.textCursor()
@@ -1721,9 +1632,11 @@ class QTextEditWrapper(QTextMixin):
             elif i == j:
                 pass
             else:
-                cursor.setPosition(i)
-                moveCount = abs(j - i)
-                cursor.movePosition(MoveOperation.Right, MoveMode.KeepAnchor, moveCount)
+                cursor.setPosition(i_qt)
+                moveCount = j_qt - i_qt
+                cursor.movePosition(
+                    cursor.MoveOperation.Right, cursor.MoveMode.KeepAnchor, moveCount
+                )
                 w.setTextCursor(cursor)  # Bug fix: 2010/01/27
                 cursor.removeSelectedText()
         finally:
@@ -1745,10 +1658,6 @@ class QTextEditWrapper(QTextMixin):
             bg = bg[:-1]
         if fg[-1].isdigit() and fg[0] != '#':
             fg = fg[:-1]
-        # This might causes problems during unit tests.
-        # The selection point isn't restored in time.
-        if g.unitTesting:
-            return
         w = self.widget  # A QTextEdit.
         # Remember highlighted line:
         last_selections = w.extraSelections()
@@ -1759,8 +1668,11 @@ class QTextEditWrapper(QTextMixin):
         def addFlashCallback(self: QTextEditWrapper = self, w: Any = w) -> None:
             i = self.flashIndex
             cursor = w.textCursor()  # Must be the widget's cursor.
-            cursor.setPosition(i)
-            cursor.movePosition(MoveOperation.Right, MoveMode.KeepAnchor, 1)
+            s = self.getAllText()
+            i_qt = pythonIndexToQt(s, i)
+            width = 2 if i < len(s) and ord(s[i]) > 0xFFFF else 1
+            cursor.setPosition(i_qt)
+            cursor.movePosition(cursor.MoveOperation.Right, cursor.MoveMode.KeepAnchor, width)
             extra = w.ExtraSelection()
             extra.cursor = cursor
             if self.flashBg:
@@ -1795,7 +1707,8 @@ class QTextEditWrapper(QTextMixin):
     # @+node:ekr.20110605121601.18082: *4* QTextEditWrapper.getInsertPoint
     def getInsertPoint(self) -> int:
         """QTextEditWrapper."""
-        return self.widget.textCursor().position()
+        i = self.widget.textCursor().position()
+        return qtIndexToPython(self.getAllText(), i)
 
     # @+node:ekr.20110605121601.18083: *4* QTextEditWrapper.getSelectionRange
     def getSelectionRange(self, sort: bool = True) -> tuple[int, int]:
@@ -1803,6 +1716,10 @@ class QTextEditWrapper(QTextMixin):
         w = self.widget
         tc = w.textCursor()
         i, j = tc.selectionStart(), tc.selectionEnd()
+        s = self.getAllText()
+        i, j = qtIndexToPython(s, i), qtIndexToPython(s, j)
+        if sort and i > j:
+            i, j = j, i
         return i, j
 
     # @+node:ekr.20110605121601.18084: *4* QTextEditWrapper.getX/YScrollPosition
@@ -1833,6 +1750,8 @@ class QTextEditWrapper(QTextMixin):
     def insert(self, i: int, s: str) -> None:
         """QTextEditWrapper."""
         w = self.widget
+        # i is a Python code-point index; convert it to a Qt offset.
+        i = pythonIndexToQt(self.getAllText(), i)
         cursor = w.textCursor()
         try:
             self.changingText = True  # Disable onTextChanged.
@@ -1845,63 +1764,78 @@ class QTextEditWrapper(QTextMixin):
     # @+node:ekr.20110605121601.18077: *4* QTextEditWrapper.leoMoveCursorHelper & helper
     def leoMoveCursorHelper(self, kind: str, extend: bool = False, linesPerPage: int = 15) -> None:
         """QTextEditWrapper."""
+        c = self.c
+        gui = g.app.gui
         w = self.widget
+        cursor = w.textCursor()
         d = {
-            'begin-line': MoveOperation.StartOfLine,  # Was start-line
-            'down': MoveOperation.Down,
-            'end': MoveOperation.End,
-            'end-line': MoveOperation.EndOfLine,  # Not used.
+            'begin-line': cursor.MoveOperation.StartOfLine,  # Was start-line
+            'down': cursor.MoveOperation.Down,
+            'end': cursor.MoveOperation.End,
+            'end-line': cursor.MoveOperation.EndOfLine,  # Not used.
             'exchange': True,  # Dummy.
-            'home': MoveOperation.Start,
-            'left': MoveOperation.Left,
-            'page-down': MoveOperation.Down,
-            'page-up': MoveOperation.Up,
-            'right': MoveOperation.Right,
-            'up': MoveOperation.Up,
+            'home': cursor.MoveOperation.Start,
+            'left': cursor.MoveOperation.Left,
+            'page-down': cursor.MoveOperation.Down,
+            'page-up': cursor.MoveOperation.Up,
+            'right': cursor.MoveOperation.Right,
+            'up': cursor.MoveOperation.Up,
         }
         kind = kind.lower()
         op = d.get(kind)
-        mode = MoveMode.KeepAnchor if extend else MoveMode.MoveAnchor
+        mode = cursor.MoveMode.KeepAnchor if extend else cursor.MoveMode.MoveAnchor
         if not op:
             g.trace(f"can not happen: bad kind: {kind}")
             return
+
+        def clear_selection() -> None:  # PR #5037
+            if not extend:
+                cursor.clearSelection()
+                w.setTextCursor(cursor)
+
         if kind in ('page-down', 'page-up'):
             self.pageUpDown(op, mode)
         elif kind == 'exchange':  # exchange-point-and-mark
-            cursor = w.textCursor()
             anchor = cursor.anchor()
             pos = cursor.position()
-            cursor.setPosition(pos, MoveMode.MoveAnchor)
-            cursor.setPosition(anchor, MoveMode.KeepAnchor)
+            cursor.setPosition(pos, cursor.MoveMode.MoveAnchor)
+            cursor.setPosition(anchor, cursor.MoveMode.KeepAnchor)
             w.setTextCursor(cursor)
-        else:
-            cursor = w.textCursor()
-            if not extend:
-                # Fix an annoyance. Make sure to clear the selection.
-                cursor.clearSelection()
-                w.setTextCursor(cursor)
+        elif kind == 'down':
+            clear_selection()
+            lastrow = w.document().blockCount() - 1
             prev_row = cursor.blockNumber()
+            row = cursor.blockNumber()
+            if prev_row == row == lastrow:  # PR #5037
+                w.moveCursor(cursor.MoveOperation.EndOfLine, mode)
+            else:
+                w.moveCursor(op, mode)
+        elif kind == 'up':
+            clear_selection()
+            prev_row = cursor.blockNumber()
+            row = cursor.blockNumber()
+            if row == 0 == prev_row:  # PR #5037
+                w.moveCursor(cursor.MoveOperation.StartOfLine, mode)
+            else:
+                w.moveCursor(op, mode)
+        else:
+            clear_selection()
             w.moveCursor(op, mode)
-            if kind == 'down':
-                # If cursor is at start of last row of body,
-                # extend selection to end of that row.
-                lastrow = w.document().blockCount() - 1
-                col = cursor.columnNumber()
-                row = cursor.blockNumber()
-                if row == lastrow and prev_row == row and col == 0:
-                    w.moveCursor(MoveOperation.EndOfLine, mode)
 
         self.seeInsertPoint()
         self.rememberSelectionAndScroll()
-        # #218.
         cursor = w.textCursor()
         sel = cursor.selection().toPlainText()
-        if sel and hasattr(g.app.gui, 'setClipboardSelection'):
-            g.app.gui.setClipboardSelection(sel)
-        self.c.frame.updateStatusLine()
+        if sel and hasattr(gui, 'setClipboardSelection'):
+            gui.setClipboardSelection(sel)
+        c.frame.updateStatusLine()
 
     # @+node:btheado.20120129145543.8180: *5* QTextEditWrapper.pageUpDown
-    def pageUpDown(self, op: object, moveMode: object) -> None:
+    def pageUpDown(
+        self,
+        op: QtGui.QTextCursor.MoveOperation,
+        moveMode: QtGui.QTextCursor.MoveMode,
+    ) -> None:
         """
         The QTextEdit PageUp/PageDown functionality seems to be "baked-in"
         and not externally accessible. Since Leo has its own key handling
@@ -1924,12 +1858,12 @@ class QTextEditWrapper(QTextMixin):
                 break
         sb = control.verticalScrollBar()
         if moved:
-            if op == MoveOperation.Up:
-                cursor.movePosition(MoveOperation.Down, moveMode)
-                sb.triggerAction(SliderAction.SliderPageStepSub)
+            if op == cursor.MoveOperation.Up:
+                cursor.movePosition(cursor.MoveOperation.Down, moveMode)
+                sb.triggerAction(sb.SliderAction.SliderPageStepSub)
             else:
-                cursor.movePosition(MoveOperation.Up, moveMode)
-                sb.triggerAction(SliderAction.SliderPageStepAdd)
+                cursor.movePosition(cursor.MoveOperation.Up, moveMode)
+                sb.triggerAction(sb.SliderAction.SliderPageStepAdd)
         control.setTextCursor(cursor)
 
     # @+node:ekr.20110605121601.18087: *4* QTextEditWrapper.linesPerPage
@@ -1979,9 +1913,10 @@ class QTextEditWrapper(QTextMixin):
         """Scroll so that position see_i is visible."""
         w = self.widget
         tc = w.textCursor()
-        # Put see_i in range.
+        # Put see_i in range (Python code-point indices).
         s = self.getAllText()
         see_i = max(0, min(see_i, len(s)))
+        see_i = pythonIndexToQt(s, see_i)
         # Remember the old cursor
         old_cursor = QtGui.QTextCursor(tc)
         # Scroll so that see_i is visible.
@@ -2032,21 +1967,24 @@ class QTextEditWrapper(QTextMixin):
             ins = max(0, min(ins, n))
 
         # Part 2: Use tc.setPosition. tc.movePosition doesn't work.
+        # Convert Python code-point indices to Qt UTF-16 code-unit offsets.
+        i_qt = pythonIndexToQt(s, i)
+        j_qt = pythonIndexToQt(s, j)
         tc = w.textCursor()
         if i == j:
-            tc.setPosition(i)
+            tc.setPosition(i_qt)
         elif ins == j:
             # Put the insert point at j
-            tc.setPosition(i)
-            tc.setPosition(j, MoveMode.KeepAnchor)
+            tc.setPosition(i_qt)
+            tc.setPosition(j_qt, tc.MoveMode.KeepAnchor)
         elif ins == i:
             # Put the insert point at i
-            tc.setPosition(j)
-            tc.setPosition(i, MoveMode.KeepAnchor)
+            tc.setPosition(j_qt)
+            tc.setPosition(i_qt, tc.MoveMode.KeepAnchor)
         else:
             # 2014/08/21: It doesn't seem possible to put the insert point somewhere else!
-            tc.setPosition(j)
-            tc.setPosition(i, MoveMode.KeepAnchor)
+            tc.setPosition(j_qt)
+            tc.setPosition(i_qt, tc.MoveMode.KeepAnchor)
         w.setTextCursor(tc)
         # #218.
         if hasattr(g.app.gui, 'setClipboardSelection'):
@@ -2086,9 +2024,10 @@ class QTextEditWrapper(QTextMixin):
     def toPythonIndexRowCol(self, index: int) -> tuple[int, int]:
         te = self.widget
         doc = te.document()
-        bl = doc.findBlock(index)
+        s = self.getAllText()
+        bl = doc.findBlock(pythonIndexToQt(s, index))
         row = bl.blockNumber()
-        col = index - bl.position()
+        col = index - qtIndexToPython(s, bl.position())
         return row, col
 
     # @-others

@@ -10,10 +10,8 @@ Written by Félix Malboeuf and Edward K. Ream.
 To run externally, do `python -m leo.core.leoserver --password <password>`.
 """
 
-# pylint: disable=line-too-long,wrong-import-position
 # @+<< leoserver imports >>
 # @+node:felix.20210621233316.2: ** << leoserver imports >>
-# pylint: disable=raise-missing-from
 from __future__ import annotations
 import argparse
 import asyncio
@@ -61,9 +59,11 @@ try:
     # Import frames and exceptions: same for both new or old websockets versions.
     from websockets.exceptions import ConnectionClosed, ConnectionClosedError
 
-except Exception as e:
+except Exception:
     websockets = None  # type:ignore
-    print("Websockets setup failed:", e)
+    from leo.core import leoGlobals as g
+
+    g.missing('websockets')
 
 # Make sure the parent of the leo directory is on sys.path.
 core_dir = os.path.dirname(__file__)
@@ -179,8 +179,6 @@ class TerminateServer(Exception):  # pragma: no cover
 # @+node:felix.20210626222905.1: ** class ServerExternalFilesController
 class ServerExternalFilesController(ExternalFilesController):
     """EFC Modified from Leo's sources"""
-
-    # pylint: disable=no-else-return
 
     # @+others
     # @+node:felix.20210626222905.2: *3* sefc.ctor
@@ -312,7 +310,7 @@ class ServerExternalFilesController(ExternalFilesController):
                 self.idle_check_at_file_node(c, p)
 
         # if yesAll/noAll forced, then just show info message
-        if self.infoMessage:
+        if self.infoMessage:  # type:ignore  # ruff-lint buf.
             package = {"async": "info", "message": self.infoMessage}
             g.leoServer._send_async_output(package, True)
 
@@ -1747,7 +1745,6 @@ class LeoServer:
         Read a file into a single node.
         """
         tag = 'read_file_into_node'
-        undoType = 'Read File Into Node'
         c = self._check_c(param)
         if c and "name" in param:
             try:
@@ -1758,10 +1755,10 @@ class LeoServer:
                         return None
                     g.chdir(fileName)
                     s = '@nocolor\n' + s
-                    p = c.insertHeadline(op_name=undoType)
+                    p = c.insertHeadline(op_name='Read File Into Node')
                     # New node does not need c.setHeadString. p.setHeadString is ok.
                     p.setHeadString('@read-file-into-node ' + fileName)
-                    p.setBodyString(s)
+                    p.b = s
             except Exception as err:
                 print(f"{tag} Error while reading {param['name']}", flush=True)
                 print(err, flush=True)
@@ -3171,11 +3168,11 @@ class LeoServer:
         p = self._get_p(param)
 
         if p == c.p:
-            c.insertHeadline(op_name='Insert Child', as_child=True)  # Handles undo, sets c.p
+            c.insertChild()  # Handles undo, sets c.p
         else:
             oldPosition = c.p
             c.selectPosition(p)
-            c.insertHeadline(op_name='Insert Child', as_child=True)  # Handles undo, sets c.p
+            c.insertChild()  # Handles undo, sets c.p
             if c.positionExists(oldPosition):
                 c.selectPosition(oldPosition)
         # return selected node either ways
@@ -3189,30 +3186,27 @@ class LeoServer:
         """
         c = self._check_c(param)
         p = self._get_p(param)
+        u = c.undoer
         oldPosition: Position | None = None if p == c.p else c.p
-
         newHeadline = param.get('name') or ''
-        bunch = c.undoer.beforeInsertNode(p)
-        newNode = p.insertAfter()
-        # Set this node's new headline
-        newNode.h = newHeadline
-        newNode.setDirty()
-        c.setChanged()
-        c.undoer.afterInsertNode(newNode, 'Insert Node', bunch)
-
-        c.selectPosition(newNode)
-        if oldPosition:
-            if c.positionExists(oldPosition):
-                c.selectPosition(oldPosition)
-            else:
-                oldPosition._childIndex = oldPosition._childIndex + 1
-                # Try again with childIndex incremented
+        with u.change_outline('servers.insert_named_node'):
+            newNode = p.insertAfter()
+            # Set this node's new headline
+            newNode.h = newHeadline
+            newNode.setDirty()
+            c.selectPosition(newNode)
+            if oldPosition:
                 if c.positionExists(oldPosition):
-                    # additional try with lowered childIndex
                     c.selectPosition(oldPosition)
+                else:
+                    oldPosition._childIndex = oldPosition._childIndex + 1
+                    # Try again with childIndex incremented
+                    if c.positionExists(oldPosition):
+                        # additional try with lowered childIndex
+                        c.selectPosition(oldPosition)
 
-        c.setChanged()
-        return self._make_response()
+            c.setChanged()
+            return self._make_response()
 
     # @+node:felix.20210703021441.1: *5* server.insert_child_named_node
     def insert_child_named_node(self, param: Param) -> Response:
@@ -3222,18 +3216,15 @@ class LeoServer:
         c = self._check_c(param)
         p = self._get_p(param)
         newHeadline = param.get('name') or ''
-        bunch = c.undoer.beforeInsertNode(p)
-        if c.config.getBool('insert-new-nodes-at-end'):
-            newNode = p.insertAsLastChild()
-        else:
-            newNode = p.insertAsNthChild(0)
-        # Set this node's new headline
-        newNode.h = newHeadline
-        newNode.setDirty()
-        c.setChanged()
-        c.undoer.afterInsertNode(newNode, 'Insert Node', bunch)
-        c.selectPosition(newNode)
-        return self._make_response()
+        with c.undoer.change_outline('server.insert_child_named_node'):
+            if c.config.getBool('insert-new-nodes-at-end'):
+                newNode = p.insertAsLastChild()
+            else:
+                newNode = p.insertAsNthChild(0)
+            newNode.h = newHeadline
+            newNode.setDirty()
+            c.redraw(newNode)
+            return self._make_response()
 
     # @+node:felix.20250606213729.1: *5* server.insert_file_node
     def insert_file_node(self, param: Param) -> Response:
@@ -3271,25 +3262,23 @@ class LeoServer:
                 commonPath += '/'  # not empty so add a slash
             filePath = commonPath + g.os_path_basename(filePath)
 
-        bunch = u.beforeInsertNode(p)
-
-        newNode = None
-        if (p.hasChildren() and p.isExpanded()) or (c.hoistStack and p == c.hoistStack[-1].p):
-            # Make sure the new node is visible when hoisting.
-            if c.config.getBool('insert-new-nodes-at-end'):
-                newNode = p.insertAsLastChild()
+        with u.change_outline('server.insert_file_node'):
+            newNode = None
+            if (p.hasChildren() and p.isExpanded()) or (c.hoistStack and p == c.hoistStack[-1].p):
+                # Make sure the new node is visible when hoisting.
+                if c.config.getBool('insert-new-nodes-at-end'):
+                    newNode = p.insertAsLastChild()
+                else:
+                    newNode = p.insertAsNthChild(0)
             else:
-                newNode = p.insertAsNthChild(0)
-        else:
-            newNode = p.insertAfter()
+                newNode = p.insertAfter()
 
-        if newNode:
-            newNode.h = f"{importType} {filePath}"
+            if newNode:
+                newNode.h = f"{importType} {filePath}"
 
-        u.afterInsertNode(newNode, 'Insert Node', bunch)
-        c.selectPosition(newNode)
+            c.selectPosition(newNode)
 
-        return self._make_response()
+            return self._make_response()
 
     # @+node:felix.20220616010755.1: *5* server.scroll_top
     def scroll_top(self, param: Param) -> Response:
@@ -3484,27 +3473,26 @@ class LeoServer:
         u, wrapper = c.undoer, c.frame.body.wrapper
         if body is None:  # pragma: no cover
             raise ServerError(f"{tag}: no body given")
-        for p in c.all_positions():
-            if p.v.gnx == gnx:
-                if body == p.v.b:
-                    return self._make_response()
-                    # Just exit if there is no need to change at all.
-                bunch = u.beforeChangeNodeContents(p)
-                p.v.setBodyString(body)
-                u.afterChangeNodeContents(p, "Body Text", bunch)
-                if c.p == p:
-                    wrapper.setAllText(body)
-                if not c.isChanged():  # pragma: no cover
-                    c.setChanged()
-                if not p.v.isDirty():  # pragma: no cover
-                    p.setDirty()
-                break
-        # additional forced string setting
-        if gnx:
-            v = c.fileCommands.gnxDict.get(gnx)  # vitalije
-            if v:
-                v.b = body
-        return self._make_response()
+        with u.change_outline('server.set_body'):
+            for p in c.all_positions():
+                if p.v.gnx == gnx:
+                    if body == p.v.b:
+                        return self._make_response()
+                        # Just exit if there is no need to change at all.
+                    p.v.setBodyString(body)
+                    if c.p == p:
+                        wrapper.setAllText(body)
+                    if not c.isChanged():  # pragma: no cover
+                        c.setChanged()
+                    if not p.v.isDirty():  # pragma: no cover
+                        p.setDirty()
+                    break
+            # additional forced string setting
+            if gnx:
+                v = c.fileCommands.gnxDict.get(gnx)  # vitalije
+                if v:
+                    v.b = body
+            return self._make_response()
 
     # @+node:felix.20210621233316.61: *5* server.set_current_position
     def set_current_position(self, param: Param) -> Response:
@@ -3537,16 +3525,14 @@ class LeoServer:
         u = c.undoer
         h: str = param.get('name', '')
         oldH: str = p.h
-        if h == oldH:
+        if h == oldH:  # pragma: no cover
             return self._make_response()
-        bunch = u.beforeChangeHeadline(p)
-        c.setHeadString(
-            p, h
-        )  # c.setHeadString fixes the headline revert bug of p.initHeadString(h)
-        c.setChanged()
-        p.setDirty()
-        u.afterChangeHeadline(p, 'Change Headline', bunch)
-        return self._make_response()
+        with u.change_node(p, 'Change Headline'):
+            # c.setHeadString fixes the headline revert bug of p.initHeadString(h)
+            c.setHeadString(p, h)
+            c.setChanged()
+            p.setDirty()
+            return self._make_response()
 
     # @+node:felix.20210621233316.63: *5* server.set_selection
     def set_selection(self, param: Param) -> Response:
@@ -3647,7 +3633,6 @@ class LeoServer:
         Mark a node.
         Try to keep selection, then return the selected node that remains.
         """
-        # pylint: disable=no-else-return
         self._check_c(param)
         p = self._get_p(param)
         if p.isMarked():
@@ -3661,7 +3646,6 @@ class LeoServer:
         Unmark a node.
         Try to keep selection, then return the selected node that remains.
         """
-        # pylint: disable=no-else-return
         self._check_c(param)
         p = self._get_p(param)
         if not p.isMarked():
@@ -4150,7 +4134,6 @@ class LeoServer:
             'keyboard-quit',
             'line-number',
             'line-numbering-toggle',
-            'line-to-headline',
             'marked-list',
             'mode-help',
             'open-python-window',
@@ -5151,14 +5134,12 @@ class LeoServer:
         # Otherwise, search all subcommanders for the method.
         table = (  # This table comes from c.initObjects.
             'abbrevCommands',
-            'bufferCommands',
             'chapterCommands',
             'controlCommands',
             'convertCommands',
             'debugCommands',
             'editCommands',
             'editFileCommands',
-            # 'evalController',  # Previously, set in mod_scripting.py.
             'gotoCommands',
             'helpCommands',
             'keyHandler',
@@ -5535,9 +5516,7 @@ def main() -> None:  # pragma: no cover (tested in client)
     """python script for leo integration via leoBridge"""
     global gLoop
     if not websockets:
-        print('websockets not found')
-        print('pip install websockets')
-        return
+        return  # An error message has already been given.
 
     # @+others
     # @+node:felix.20210807214524.1: *3* function: cancel_tasks
@@ -5716,12 +5695,11 @@ def main() -> None:  # pragma: no cover (tested in client)
             from leo.core.leoQt import QtGui, QtWidgets
             from leo.core.leoQt import ButtonRole, Information
 
-            if QtGui and QtWidgets:
-                app = QtWidgets.QApplication([])
-                assert app
-                val = qt_runAskYesNoCancelDialog(c)
-                assert val in ('yes', 'no')
-                return val
+            app = QtWidgets.QApplication([])
+            assert app
+            val = qt_runAskYesNoCancelDialog(c)
+            assert val in ('yes', 'no')
+            return val
         except Exception:
             pass
         if Tk:
@@ -6005,7 +5983,7 @@ def main() -> None:  # pragma: no cover (tested in client)
                 else:
                     print(f"{tag}: no authentication required for {peer}", flush=True)
 
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 print(f"{tag}: authentication timeout {peer}", flush=True)
                 await asyncio.sleep(1)
                 await websocket.close(code=1008, reason="Authentication timeout")

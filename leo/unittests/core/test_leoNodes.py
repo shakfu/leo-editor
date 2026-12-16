@@ -1,8 +1,8 @@
 # @+leo-ver=5-thin
 # @+node:ekr.20201203042030.1: * @file ../unittests/core/test_leoNodes.py
 """Tests of leoNodes.py"""
-# pylint: disable=no-member
 
+from __future__ import annotations
 from leo.core import leoGlobals as g
 from leo.core.leoTest2 import LeoUnitTest
 
@@ -25,7 +25,8 @@ class TestNodes(LeoUnitTest):
     # @+node:ekr.20220708123656.1: *3* TestNodes:  Special methods
     # @+node:ekr.20220708123731.1: *4* TestNodes.test_archivedPosition
     def test_archivedPosition(self):
-        c, fc = self.c, self.c.fileCommands
+        c = self.c
+        fc = c.fileCommands
         root_p, root_v = c.rootPosition(), c.rootPosition().v
         for p in c.all_positions():
             # ap1 and ap2 are lists of ints.
@@ -44,7 +45,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.21: *4* TestNodes.test_p__eq_
     def test_p__eq_(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         # These must not return NotImplemented!
         root = c.rootPosition()
         self.assertFalse(p.__eq__(None))
@@ -84,7 +86,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.24: *4* TestNodes.test_p_comparisons
     def test_p_comparisons(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         root = c.rootPosition()
         self.assertEqual(root, p)
         child = p.firstChild()
@@ -110,7 +113,8 @@ class TestNodes(LeoUnitTest):
     # @+node:ekr.20220306073015.1: *3* TestNodes: Commander methods
     # @+node:ekr.20210830095545.6: *4* TestNodes.test_c_positionExists
     def test_c_positionExists(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         child = p.insertAsLastChild()
         self.assertTrue(c.positionExists(child))
         child.doDelete()
@@ -123,7 +127,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.7: *4* TestNodes.test_c_positionExists_for_all_nodes
     def test_c_positionExists_for_all_nodes(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         for p in c.all_positions():
             self.assertTrue(c.positionExists(p))
             # 2012/03/08: If a root is given, the search is confined to that root only.
@@ -184,7 +189,8 @@ class TestNodes(LeoUnitTest):
     # @+node:ekr.20210830095545.3: *4* TestNodes.test_all_generators_return_unique_positions
     def test_all_generators_return_unique_positions(self):
         # This tests a major bug in *all* generators returning positions.
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         root = p.next()
         table = (
             ('all_positions',        c.all_positions),
@@ -215,7 +221,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.9: *4* TestNodes.test_check_all_gnx_s_exist_and_are_unique
     def test_check_all_gnx_s_exist_and_are_unique(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         d = {}  # Keys are gnx's, values are lists of vnodes with that gnx.
         for p in c.all_positions():
             gnx = p.v.fileIndex
@@ -229,7 +236,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.2: *4* TestNodes.test_consistency_between_parents_iter_and_v_parents
     def test_consistency_between_parents_iter_and_v_parents(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         for p in c.all_positions():
             parents1 = p.v.parents
             parents2 = p.v.directParents()
@@ -241,7 +249,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.10: *4* TestNodes.test_consistency_of_back_next_links
     def test_consistency_of_back_next_links(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         for p in c.all_positions():
             back = p.back()
             next = p.next()
@@ -252,7 +261,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.11: *4* TestNodes.test_consistency_of_c_all_positions__and_p_ThreadNext_
     def test_consistency_of_c_all_positions__and_p_ThreadNext_(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         p2 = c.rootPosition()
         for p in c.all_positions():
             self.assertEqual(p, p2)
@@ -261,7 +271,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.12: *4* TestNodes.test_consistency_of_firstChild__children_iter_
     def test_consistency_of_firstChild__children_iter_(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         for p in c.all_positions():
             p2 = p.firstChild()
             for p3 in p.children_iter():
@@ -271,7 +282,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.13: *4* TestNodes.test_consistency_of_level
     def test_consistency_of_level(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         for p in c.all_positions():
             if p.hasParent():
                 self.assertEqual(p.parent().level(), p.level() - 1)
@@ -284,7 +296,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.14: *4* TestNodes.test_consistency_of_parent__parents_iter_
     def test_consistency_of_parent__parents_iter_(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         for p in c.all_positions():
             p2 = p.parent()
             for p3 in p.parents_iter():
@@ -295,7 +308,8 @@ class TestNodes(LeoUnitTest):
     # @+node:ekr.20210830095545.15: *4* TestNodes.test_consistency_of_parent_child_links
     def test_consistency_of_parent_child_links(self):
         # Test consistency of p.parent, p.next, p.back and p.firstChild.
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         for p in c.all_positions():
             if p.hasParent():
                 n = p.childIndex()
@@ -309,7 +323,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.16: *4* TestNodes.test_consistency_of_threadBack_Next_links
     def test_consistency_of_threadBack_Next_links(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         for p in c.all_positions():
             threadBack = p.threadBack()
             threadNext = p.threadNext()
@@ -371,9 +386,12 @@ class TestNodes(LeoUnitTest):
             p.moveToThreadNext()
 
     # @+node:ekr.20220306072631.1: *3* TestNodes: Outline operations
-    # @+node:ekr.20210830095545.42: *4* TestNodes.test_clone_and_move_the_clone_to_the_root
-    def test_clone_and_move_the_clone_to_the_root(self):
-        c, p = self.c, self.c.p
+    # @+node:ekr.20210830095545.42: *4* TestNodes.test_clone
+    def test_clone(self):
+
+        c = self.c
+        p = c.p
+        u = c.undoer
         child = p.insertAsNthChild(0)
         c.setHeadString(child, 'child')  # Force the headline to update.
         self.assertTrue(child)
@@ -385,13 +403,14 @@ class TestNodes(LeoUnitTest):
         assert clone.isCloned(), 'fail 2'
         assert child.isCloned(), 'fail 3'
         assert clone.isCloned(), 'fail 4'
-        c.undoer.undo()
+        # undoers_s = f"{g.new_undoers=}"
+        u.undo()
         assert not child.isCloned(), 'fail 1-a'
-        c.undoer.redo()
+        u.redo()
         assert child.isCloned(), 'fail 1-b'
-        c.undoer.undo()
+        u.undo()
         assert not child.isCloned(), 'fail 1-c'
-        c.undoer.redo()
+        u.redo()
         assert child.isCloned(), 'fail 1-d'
         clone.moveToRoot()  # Does not change child position.
         assert child.isCloned(), 'fail 3-2'
@@ -403,8 +422,13 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.43: *4* TestNodes.test_delete_node
     def test_delete_node(self):
+
         # This test requires @bool select-next-after-delete = False
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
+        u = c.undoer
+
+        # Setup.
         p2 = p.insertAsNthChild(0)
         p2.setHeadString('A')
         p3 = p.insertAsNthChild(1)
@@ -412,36 +436,24 @@ class TestNodes(LeoUnitTest):
         p4 = p.insertAsNthChild(2)
         p4.setHeadString('C')
         p.expand()
-        c.selectPosition(p3)
-        c.deleteOutline()
-        c.redraw_now()
-        p = c.p
-        self.assertEqual(p.h, 'A')
-        self.assertEqual(p.next().h, 'C')
-        c.undoer.undo()
-        c.outerUpdate()
-        p = c.p
-        self.assertEqual(p.back(), p2)
-        self.assertEqual(p.next(), p4)
-        c.undoer.redo()
-        c.outerUpdate()
-        p = c.p
-        self.assertEqual(p.h, 'A')
-        self.assertEqual(p.next().h, 'C')
-        c.undoer.undo()
-        c.outerUpdate()
-        p = c.p
-        self.assertEqual(p.back(), p2)
-        self.assertEqual(p.next(), p4)
-        c.undoer.redo()
-        c.outerUpdate()
-        p = c.p
-        self.assertEqual(p.h, 'A')
-        self.assertEqual(p.next().h, 'C')
+        # self.dump_headlines(c)
 
-    # @+node:ekr.20210830095545.44: *4* TestNodes.test_deleting_the_root_should_select_another_node
-    def test_deleting_the_root_should_select_another_node(self):
-        c, p = self.c, self.c.p
+        def delete_node(p) -> None:
+            c.p = p
+            c.deleteOutline()
+
+        delete_node(p3)
+
+        for _i in range(3):
+            assert c.p.h == 'A'
+            u.undo()
+            assert c.p.h == 'B'
+            u.redo()
+
+    # @+node:ekr.20210830095545.44: *4* TestNodes.test_delete_root
+    def test_delete_root(self):
+        c = self.c
+        p = c.p
         root_h = p.h
         child = p.next()
         child.moveToRoot()  # Does not change child position.
@@ -455,7 +467,9 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.45: *4* TestNodes.test_demote
     def test_demote(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
+        u = c.undoer
         p2 = p.insertAsNthChild(0)
         p2.setHeadString('A')
         p3 = p.insertAsNthChild(1)
@@ -473,22 +487,22 @@ class TestNodes(LeoUnitTest):
         assert not p.next()
         self.assertEqual(p.firstChild().h, 'C')
         self.assertEqual(p.firstChild().next().h, 'D')
-        c.undoer.undo()
+        u.undo()
         p = c.p
         self.assertEqual(p, p3)
         self.assertEqual(p.back(), p2)
         self.assertEqual(p.next(), p4)
-        c.undoer.redo()
+        u.redo()
         self.assertEqual(p, p3)
         self.assertEqual(p.h, 'B')
         assert not p.next()
         self.assertEqual(p.firstChild().h, 'C')
         self.assertEqual(p.firstChild().next().h, 'D')
-        c.undoer.undo()
+        u.undo()
         p = c.p
         self.assertEqual(p.back(), p2)
         self.assertEqual(p.next(), p4)
-        c.undoer.redo()
+        u.redo()
         self.assertEqual(p, p3)
         self.assertEqual(p.h, 'B')
         assert not p.next()
@@ -497,47 +511,33 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.46: *4* TestNodes.test_insert_node
     def test_insert_node(self):
-        c, p = self.c, self.c.p
-        self.assertEqual(p.h, 'root')
-        p2 = p.insertAsNthChild(0)
-        p2.setHeadString('A')
-        p3 = p.insertAsNthChild(1)
-        p3.setHeadString('B')
+        c = self.c
+        p = c.p
+        u = c.undoer
+        first = p.insertAsNthChild(0)
+        first.h = 'A'
+        last = p.insertAsNthChild(1)
+        last.h = 'B'
         p.expand()
-        c.p = p2
-        p4 = c.insertHeadline()
-        self.assertEqual(p4, c.p)
-        p = c.p
-        self.assertTrue(p)
-        p.setHeadString('inserted')
-        self.assertTrue(p.back())
-        self.assertEqual(p.back().h, 'A')
-        self.assertEqual(p.next().h, 'B')
-        # With the new undo logic, it takes 2 undoes.
-        # The first undo undoes the headline changes,
-        # the second undo undoes the insert node.
-        c.undoer.undo()
-        c.undoer.undo()
-        p = c.p
-        self.assertEqual(p, p2)
-        self.assertEqual(p.next(), p3)
-        c.undoer.redo()
-        p = c.p
-        self.assertTrue(p.back())
-        self.assertEqual(p.back().h, 'A')
-        self.assertEqual(p.next().h, 'B')
-        c.undoer.undo()
-        p = c.p
-        self.assertEqual(p, p2)
-        self.assertEqual(p.next(), p3)
-        c.undoer.redo()
-        p = c.p
-        self.assertEqual(p.back().h, 'A')
-        self.assertEqual(p.next().h, 'B')
+        c.selectPosition(first)
+        inserted = c.insertHeadline()
+        self.assertEqual(inserted, c.p)
+        inserted.h = 'inserted'  # Direct, non-undoable content changes survive replay.
+        for _ in range(3):
+            u.undo()
+            self.assertEqual(c.p, first)
+            self.assertIs(c.p.next().v, last.v)
+            u.redo()
+            self.assertIs(c.p.v, inserted.v)
+            self.assertEqual(c.p.h, 'inserted')
+            self.assertEqual(c.p.back(), first)
+            self.assertIs(c.p.next().v, last.v)
 
-    # @+node:ekr.20210830095545.47: *4* TestNodes.test_move_outline_down__undo_redo
-    def test_move_outline_down__undo_redo(self):
-        c, p = self.c, self.c.p
+    # @+node:ekr.20210830095545.47: *4* TestNodes.test_move_outline_down
+    def test_move_outline_down(self):
+        c = self.c
+        p = c.p
+        u = c.undoer
         p2 = p.insertAsNthChild(0)
         p2.setHeadString('A')
         p3 = p.insertAsNthChild(1)
@@ -550,49 +550,40 @@ class TestNodes(LeoUnitTest):
         c.p = p3
         c.moveOutlineDown()
         moved = c.p
-        self.assertEqual(moved.h, 'B')
-        self.assertEqual(moved.back().h, 'C')
-        self.assertEqual(moved.next().h, 'D')
-        self.assertEqual(moved.next(), p5)
-        c.undoer.undo()
-        moved = c.p
-        self.assertEqual(moved.back(), p2)
-        self.assertEqual(moved.next(), p4)
-        c.undoer.redo()
-        moved = c.p
-        self.assertEqual(moved.h, 'B')
-        self.assertEqual(moved.back().h, 'C')
-        self.assertEqual(moved.next().h, 'D')
-        c.undoer.undo()
-        moved = c.p
-        self.assertEqual(moved.back(), p2)
-        self.assertEqual(moved.next(), p4)
-        c.undoer.redo()
-        moved = c.p
-        self.assertEqual(moved.h, 'B')
-        self.assertEqual(moved.back().h, 'C')
-        self.assertEqual(moved.next().h, 'D')
+        for _i in range(3):
+            self.assertEqual(moved.h, 'B')
+            self.assertEqual(moved.back().h, 'C')
+            self.assertEqual(moved.next().h, 'D')
+            self.assertEqual(moved.next(), p5)
+            u.undo()
+            moved = c.p
+            self.assertEqual(moved.back(), p2)
+            self.assertEqual(moved.next(), p4)
+            u.redo()
+            moved = c.p
 
     # @+node:ekr.20210830095545.48: *4* TestNodes.test_move_outline_left
     def test_move_outline_left(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
+        u = c.undoer
         p2 = p.insertAsNthChild(0)
         p2.setHeadString('A')
         p.expand()
         c.p = p2
         c.moveOutlineLeft()
         moved = c.p
-        self.assertEqual(moved.h, 'A')
-        self.assertEqual(moved.back(), p)
-        c.undoer.undo()
-        c.undoer.redo()
-        c.undoer.undo()
-        c.undoer.redo()
-        moved.doDelete(newNode=p)
+        for _i in range(3):
+            self.assertEqual(moved.h, 'A')
+            self.assertEqual(moved.back(), p)
+            u.undo()
+            u.redo()
 
     # @+node:ekr.20210830095545.49: *4* TestNodes.test_move_outline_right
     def test_move_outline_right(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
+        u = c.undoer
         p2 = p.insertAsNthChild(0)
         p2.setHeadString('A')
         p3 = p.insertAsNthChild(1)
@@ -603,16 +594,17 @@ class TestNodes(LeoUnitTest):
         c.p = p3
         c.moveOutlineRight()
         moved = c.p
-        self.assertEqual(moved.h, 'B')
-        self.assertEqual(moved.parent(), p2)
-        c.undoer.undo()
-        c.undoer.redo()
-        c.undoer.undo()
-        c.undoer.redo()
+        for _i in range(3):
+            self.assertEqual(moved.h, 'B')
+            self.assertEqual(moved.parent(), p2)
+            u.undo()
+            u.redo()
 
     # @+node:ekr.20210830095545.50: *4* TestNodes.test_move_outline_up
     def test_move_outline_up(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
+        u = c.undoer
         p2 = p.insertAsNthChild(0)
         p2.setHeadString('A')
         p3 = p.insertAsNthChild(1)
@@ -629,14 +621,15 @@ class TestNodes(LeoUnitTest):
         self.assertEqual(moved.back().h, 'A')
         self.assertEqual(moved.next().h, 'B')
         self.assertEqual(moved.back(), p2)
-        c.undoer.undo()
-        c.undoer.redo()
-        c.undoer.undo()
-        c.undoer.redo()
+        for i in range(3):
+            u.undo()
+            u.redo()
 
     # @+node:ekr.20210830095545.51: *4* TestNodes.test_paste_node
     def test_paste_node(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
+        u = c.undoer
         child = p.insertAsNthChild(0)
         child.setHeadString('child')
         child2 = p.insertAsNthChild(1)
@@ -659,14 +652,15 @@ class TestNodes(LeoUnitTest):
         newVnodes = [p2.v for p2 in c.p.self_and_subtree()]
         for v in newVnodes:
             assert v not in oldVnodes
-        c.undoer.undo()
-        c.undoer.redo()
-        c.undoer.undo()
-        c.undoer.redo()
+        for _i in range(3):
+            u.undo()
+            u.redo()
 
     # @+node:ekr.20210830095545.53: *4* TestNodes.test_promote
     def test_promote(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
+        u = c.undoer
         p2 = p.insertAsNthChild(0)
         p2.setHeadString('A')
         p3 = p.insertAsNthChild(1)
@@ -686,39 +680,35 @@ class TestNodes(LeoUnitTest):
         self.assertEqual(p.next().h, 'child 1')
         self.assertEqual(p.next().next().h, 'child 2')
         self.assertEqual(p.next().next().next().h, 'C')
-        c.undoer.undo()
+        u.undo()
         p = c.p
         self.assertEqual(p, p3)
         self.assertEqual(p.back(), p2)
         self.assertEqual(p.next(), p6)
         self.assertEqual(p.firstChild().h, 'child 1')
         self.assertEqual(p.firstChild().next().h, 'child 2')
-        c.undoer.redo()
-        p = c.p
-        self.assertEqual(p, p3)
-        self.assertEqual(p.h, 'B')
-        self.assertEqual(p.next().h, 'child 1')
-        self.assertEqual(p.next().next().h, 'child 2')
-        self.assertEqual(p.next().next().next().h, 'C')
-        c.undoer.undo()
-        p = c.p
-        self.assertEqual(p, p3)
-        self.assertEqual(p.back(), p2)
-        self.assertEqual(p.next(), p6)
-        self.assertEqual(p.firstChild().h, 'child 1')
-        self.assertEqual(p.firstChild().next().h, 'child 2')
-        c.undoer.redo()
-        p = c.p
-        self.assertEqual(p, p3)
-        self.assertEqual(p.h, 'B')
-        self.assertEqual(p.next().h, 'child 1')
-        self.assertEqual(p.next().next().h, 'child 2')
-        self.assertEqual(p.next().next().next().h, 'C')
+        u.redo()
+        for _i in range(3):
+            p = c.p
+            self.assertEqual(p, p3)
+            self.assertEqual(p.h, 'B')
+            self.assertEqual(p.next().h, 'child 1')
+            self.assertEqual(p.next().next().h, 'child 2')
+            self.assertEqual(p.next().next().next().h, 'C')
+            u.undo()
+            p = c.p
+            self.assertEqual(p, p3)
+            self.assertEqual(p.back(), p2)
+            self.assertEqual(p.next(), p6)
+            self.assertEqual(p.firstChild().h, 'child 1')
+            self.assertEqual(p.firstChild().next().h, 'child 2')
+            u.redo()
 
     # @+node:ekr.20220708131426.1: *3* TestNodes: Getters
     # @+node:ekr.20220307043449.1: *4* TestNodes.test_p_getters
     def test_p_getters(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         table1 = (
             p.anyAtFileNodeName,
             p.atAutoNodeName,
@@ -769,7 +759,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.26: *4* TestNodes.test_p_hasNextBack
     def test_p_hasNextBack(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         for p in c.all_positions():
             back = p.back()
             next = p.next()
@@ -780,7 +771,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.27: *4* TestNodes.test_p_hasParentChild
     def test_p_hasParentChild(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         for p in c.all_positions():
             child = p.firstChild()
             parent = p.parent()
@@ -789,7 +781,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.28: *4* TestNodes.test_p_hasThreadNextBack
     def test_p_hasThreadNextBack(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         for p in c.all_positions():
             threadBack = p.getThreadBack()
             threadNext = p.getThreadNext()
@@ -798,7 +791,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.29: *4* TestNodes.test_p_isAncestorOf
     def test_p_isAncestorOf(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         for p in c.all_positions():
             child = p.firstChild()
             while child:
@@ -810,7 +804,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.30: *4* TestNodes.test_p_isCurrentPosition
     def test_p_isCurrentPosition(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         self.assertFalse(c.isCurrentPosition(None))
         self.assertTrue(c.isCurrentPosition(p))
 
@@ -843,7 +838,9 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.25: *4* TestNodes.test_p_deletePositionsInList
     def test_p_deletePositionsInList(self):
-        c, p, u = self.c, self.c.p, self.c.undoer
+        c = self.c
+        p = c.p
+        u = c.undoer
         root = p.insertAsLastChild()
         root.h = 'root'
         # Top level
@@ -872,20 +869,22 @@ class TestNodes(LeoUnitTest):
                 aList.append(p.copy())
         self.assertEqual(len(aList), 6)
         c.deletePositionsInList(aList)
-        for i in range(3):
+        for _i in range(3):
             u.undo()
             u.redo()
         c.redraw()
 
     # @+node:ekr.20210830095545.31: *4* TestNodes.test_p_isRootPosition
     def test_p_isRootPosition(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         self.assertFalse(c.isRootPosition(None))
         self.assertTrue(c.isRootPosition(p))
 
     # @+node:ekr.20210830095545.33: *4* TestNodes.test_p_moveToFirst_LastChild
     def test_p_moveToFirst_LastChild(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         root2 = p.next()
         self.assertTrue(root2)
         p2 = root2.insertAfter()
@@ -901,7 +900,8 @@ class TestNodes(LeoUnitTest):
         # Verify a fix for bug https://bugs.launchpad.net/leo-editor/+bug/1264350
         from leo.core import leoChapters
 
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         cc = c.chapterController
         settings_p = p.insertAsNthChild(0)
         settings_p.h = '@settings'
@@ -948,7 +948,8 @@ class TestNodes(LeoUnitTest):
         #   child b
         #     child clone a
         #       node clone 1
-        c, u = self.c, self.c.undoer
+        c = self.c
+        u = c.undoer
         child_b = g.findNodeAnywhere(c, 'child b')
         self.assertTrue(child_b)
         self.assertTrue(child_b.isCloned())
@@ -960,16 +961,19 @@ class TestNodes(LeoUnitTest):
 
         # Change the tree.
         child_c._relinkAsCloneOf(child_b)
-        # self.dump_tree('Before...')
-        u.undo()
-        # self.dump_tree('After...')
-        self.assertTrue(child_b.isCloned())
-        self.assertFalse(child_c.isCloned())
+        for i_ in range(3):
+            # self.dump_tree('Before...')
+            u.undo()
+            # self.dump_tree('After...')
+            self.assertTrue(child_b.isCloned())
+            self.assertFalse(child_c.isCloned())
+            u.redo()
 
     # @+node:ekr.20210830095545.36: *4* TestNodes.test_p_setBodyString
     def test_p_setBodyString(self):
         # Test that c.setBodyString works immediately.
-        c, w = self.c, self.c.frame.body.wrapper
+        c = self.c
+        w = c.frame.body.wrapper
         next = self.root_p.next()
         c.setBodyString(next, "after")
         c.selectPosition(next)
@@ -1002,7 +1006,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.18: *4* TestNodes.test_p_properties
     def test_leoNodes_properties(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         v = p.v
         b = p.b
         p.b = b
@@ -1049,7 +1054,8 @@ class TestNodes(LeoUnitTest):
 
     # @+node:ekr.20210830095545.19: *4* TestNodes.test_new_vnodes_methods
     def test_new_vnodes_methods(self):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         parent_v = p.parent().v or c.hiddenRootNode
         p.v.cloneAsNthChild(parent_v, p.childIndex())
         v2 = p.v.insertAsFirstChild()

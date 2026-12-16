@@ -39,8 +39,9 @@ if TYPE_CHECKING:  # pragma: no cover
     from types import ModuleType
 
     # Do not import these at the top level: they would cause circular imports.
-    from leo.core.leoGui import LeoKeyEvent, LeoFrame, LeoGui
-    from leo.commands.spellCommands import SqlitePickleShare
+    from leo.core.leoFrame import LeoFrame
+    from leo.core.leoGui import LeoKeyEvent, LeoGui
+    from leo.commands.leoCache import SqlitePickleShare
 
     StringIO = io.StringIO
     SpellDict = Any  # dict[str, list[str]]
@@ -272,7 +273,7 @@ class LeoApp:
         # @+<< LeoApp: the global log >>
         # @+node:ekr.20161028040141.1: *5* << LeoApp: the global log >>
         # The LeoFrame containing the present log.
-        self.log: LeoFrame = None
+        self.log: LeoFrame | None = None
         # False: all log message go to logWaiting list.
         self.logInited = False
         # True: no changes to log are allowed.
@@ -1132,11 +1133,11 @@ class LeoApp:
         table = (self.setIDFromSys, self.setIDFromFile, self.setIDFromEnv)
         for func in table:
             func(verbose)
-            if self.leoID:
+            if self.leoID:  # type:ignore # ty bug.
                 return self.leoID
         if useDialog:
             self.setIdFromDialog()
-            if self.leoID:
+            if self.leoID:  # type:ignore # ty bug.
                 self.setIDFile()
         return self.leoID
 
@@ -1284,43 +1285,35 @@ class LeoApp:
         app = self
         if not c or not c.exists:
             return
-        if g.unitTesting:
-            app.logWaiting = []
-            g.app.setLog(None)  # Prepare to requeue for other commanders.
+        if app.logInited:
             return
+        app.logInited = True  # Prevent recursive call.
+        app.logIsLocked = False  # Enable the log.
+        app.log = c.frame.log
         # Write the signon to the log: similar to self.computeSignon().
-        table = [
+        table = (
             ('Leo Log Window', 'red'),
             (app.signon, None),
             (app.signon1, None),
-        ]
-        table.reverse()
-        c.setLog()
-        app.logInited = True  # Prevent recursive call.
+        )
+        waiting, app.logWaiting = app.logWaiting, []
         if not app.silentMode:
             # Write the signon.
-            for s, color in table:
-                if s:
-                    app.logWaiting.insert(
-                        0,
-                        (s, color, True),
-                    )
-            # Write all the queued log entries.
-            for msg in app.logWaiting:
+            for s, color in reversed(table):
+                waiting.insert(0, (s, color, True))
+            # Write the queued log entries.
+            for msg in waiting:
                 s, color, newline = msg[:3]
                 kwargs = {} if len(msg) < 4 else msg[3]
                 kwargs = {k: v for k, v in kwargs.items() if k not in ('color', 'newline')}
                 g.es('', s, color=color, newline=newline, **kwargs)
-            if hasattr(c.frame.log, 'scrollToEnd'):
-                g.app.gui.runAtIdle(c.frame.log.scrollToEnd)
         app.logWaiting = []
-        # Essential when opening multiple files...
-        g.app.setLog(None)
+        g.app.setLog(None)  # Essential when opening multiple files...
 
     # @+node:ekr.20180924093227.1: *3* app.c property
     @property
     def c(self) -> Cmdr | None:
-        return self.log and self.log.c
+        return self.log.c if self.log else None
 
     # @+node:ekr.20171127111053.1: *3* app.Closing
     # @+node:ekr.20031218072017.2609: *4* app.closeLeoWindow
@@ -1435,7 +1428,7 @@ class LeoApp:
         g.doHook("end1")
         if trace:
             g.pr('forceShutdown: after end1')
-        self.log = None  # Disable writeWaitingLog
+        self.log = None  # Disable logging.
         self.killed = True  # Disable all further hooks.
         for w in self.windowList[:]:
             if trace:
@@ -1554,6 +1547,13 @@ class LeoApp:
         """A factory returning a scanner function for the given file extension."""
         return g.app.classDispatchDict.get(ext)
 
+    # @+node:ekr.20261030131538.1: *3* app.is_body_wrapper
+    def is_body_wrapper(self, obj: Any) -> bool:
+        """return True if obj is the body pane's wrapper"""
+        app = self
+        gui = app.gui
+        return gui.widget_name(obj).startswith('body') if gui else False
+
     # @+node:ekr.20170429152049.1: *3* app.listenToLog
     @cmd('listen-to-log')
     @cmd('log-listen')
@@ -1620,7 +1620,7 @@ class LeoApp:
         frame = c.frame
         frame.deiconify()
         frame.lift()
-        c.setLog()
+        g.app.setLog(c.frame.log)
         if master := getattr(frame.top, 'leo_master', None):
             # master is a TabbedTopLevel.
             # Selecting the new tab ensures focus is set.
@@ -1713,7 +1713,17 @@ class LoadManager:
         for path in table:
             if g.os_path_exists(path):
                 return path
-        return ''
+
+        # Leo 6.9.0: Require leoSettings.leo.
+        table_s = '\n  '.join(table)
+        print(
+            'Error starting Leo!\n'
+            '\n'
+            f"leoSettings.leo not found in:\n\n  {table_s}\n"
+            '\n'
+            'Please ask for help at https://groups.google.com/g/leo-editor'
+        )
+        sys.exit(1)
 
     # @+node:ekr.20120209051836.10373: *4* LM.computeMyLeoSettingsPath
     def computeMyLeoSettingsPath(self) -> str:
@@ -1954,7 +1964,7 @@ class LoadManager:
         print(f"theme .leo file not found: {fn}")
         return ''
 
-    # @+node:ekr.20120211121736.10772: *4* LM.computeWorkbookFileName
+    # @+node:ekr.20120211121736.10772: *4* LM.computeWorkbookFileName (no longer used)
     def computeWorkbookFileName(self) -> str | None:
         """
         Return full path to the workbook.
@@ -1962,7 +1972,6 @@ class LoadManager:
         Return None if testing, or in batch mode, or if the containing
         directory does not exist.
         """
-        # lm = self
         # Never create a workbook during unit tests or in batch mode.
         if g.unitTesting or g.app.batchMode:
             return None
@@ -2362,7 +2371,7 @@ class LoadManager:
                 print('Can not create a commander')
             g.app.forceShutdown()
             return
-        g.es('')  # Clears horizontal scrolling in the log pane.
+
         if g.app.listen_to_log_flag:
             g.app.listenToLog()
         if 'startup' in g.app.debug:
@@ -2392,6 +2401,15 @@ class LoadManager:
                 g.app.log.c.abbrevCommands.listAbbrevs()
             except Exception:
                 pass
+
+        # PR #4986. Write all logs here to avoid flash in the selected window.
+        for frame in g.app.windowList:
+            c = frame.c
+            g.app.writeWaitingLog(c)
+            g.app.setLog(c.frame.log)
+            c.frame.log.enable(True)
+        g.app.unlockLog()
+
         # For scripts, the gui is a nullGui.
         # and the gui.setScript has already been called.
         g.app.gui.runMainLoop()
@@ -2470,9 +2488,8 @@ class LoadManager:
             g.findAnyUnl(unl, c)
 
         g.app.initing = False  # "idle" hooks may now call g.app.forceShutdown.
-        g.app.logInited = True
         g.app.initComplete = True
-        c.setLog()
+        g.app.setLog(c.frame.log)
         g.app.disable_redraw = False
         c.redraw()
         g.doHook("start2", c=c, p=c.p, fileName=c.fileName())
@@ -2489,22 +2506,27 @@ class LoadManager:
         Return the new commander.
         """
         # Never create a workbook during unit tests or in batch mode.
+        finalize = g.os_path_finalize_join
         if g.unitTesting or g.app.batchMode:
             return None
-        fn = self.computeWorkbookFileName()
-        exists = fn and os.path.exists(fn)
-        if not fn:
-            # The usual directory does not exist. Create an empty file.
-            fn = ''  # PR #4779
+        fn = finalize(
+            g.app.config.getString(setting='default_leo_file')
+            or '~/.leo/workbook.leo'
+        )  # fmt: skip
+
+        if fn and os.path.exists(fn):
+            c = self.openWithFileName(fn, gui=g.app.gui, old_c=None)
+        else:
+            # Open an empty Outline, renamed to 'Workbook'.
             c = self.openEmptyLeoFile(fn, gui=g.app.gui, old_c=None)
+            if 'startup' in g.app.debug:
+                g.trace(f"Creating a empty workbook at {fn}")
             c.rootPosition().h = 'Workbook'
             g.app.numberOfUntitledWindows += 1
-        else:
-            # Open the workbook or create an empty file.
-            c = g.openWithFileName(fn, gui=g.app.gui, old_c=None)
-            if not exists:
-                c.rootPosition().h = 'Workbook'
-                g.app.numberOfUntitledWindows += 1
+
+        # An ever-present unit test.
+        assert c is not None, f"Can not create a Leo notebook at {fn}\n"
+
         # Create the outline with workbook's name.
         c.frame.title = title = c.computeWindowTitle()
         c.frame.setTitle(title)
@@ -2535,13 +2557,11 @@ class LoadManager:
             lm.reportDirectories()
         # Read settings *after* setting g.app.config and *before* opening plugins.
         # This means if-gui has effect only in per-file settings.
-        if g.app.quit_after_load:
-            localConfigFile = None
-        else:
-            # Read only standard settings files, using a null gui.
-            # uses lm.files[0] to compute the local directory
-            # that might contain myLeoSettings.leo.
-            lm.readGlobalSettingsFiles()
+        # Read only standard settings files, using a null gui.
+        # uses lm.files[0] to compute the local directory
+        # that might contain myLeoSettings.leo.
+        lm.readGlobalSettingsFiles()
+        if not g.app.quit_after_load:
             # Read the recent files file.
             localConfigFile = lm.files[0] if lm.files else None
             g.app.recentFilesManager.readRecentFiles(localConfigFile)
@@ -2834,7 +2854,7 @@ class LoadManager:
                 A comma-separated list. Valid values are:
                 abbrev, beauty, cache, coloring, drawing, events, focus,
                 git, gnx, keys, layouts, plugins, save, select, sections,
-                shutdown, size, speed, startup, themes, undo, verbose, zoom.
+                shutdown, size, speed, startup, themes, verbose, zoom.
 
           --trace-binding=KEY   trace commands bound to a key
           --trace-setting=NAME  trace where named setting is set
@@ -2985,7 +3005,6 @@ class LoadManager:
                 'speed',
                 'startup',
                 'themes',
-                'undo',
                 'verbose',
                 'zoom',
             ]
@@ -3103,8 +3122,6 @@ class LoadManager:
                 app = g.app
                 if not app or app.killed:
                     return
-                if app.gui and app.gui.consoleOnly:
-                    return
                 log = app.log
                 # Compute the effective args.
                 d: dict[str, Any] = {
@@ -3132,9 +3149,7 @@ class LoadManager:
                     # from_redirect is the big difference between this and g.es.
                     log.put(s, color=color, tabName=tabName, from_redirect=True)
                 else:
-                    app.logWaiting.append(
-                        (s, color, newline),
-                    )
+                    app.logWaiting.append((s, color, newline))
 
             # @-others
 
@@ -3189,8 +3204,9 @@ class LoadManager:
                 if not c.positionExists(c.p):
                     c.p = c.rootPosition()
                 return c
-        except Exception as e:
-            g.trace(f"Unexpected exception: {e} opening {file_name!r}")
+        except Exception:
+            g.trace(f"Unexpected exception: opening {file_name!r}")
+            g.es_exception()
 
         # The default: open an empty Leo file.
         return self.openEmptyLeoFile(file_name, gui, old_c)
@@ -3219,7 +3235,7 @@ class LoadManager:
             c = frame.c
             if g.os_path_realpath(munge(fn)) == g.os_path_realpath(munge(c.mFileName)):
                 # Don't call frame.bringToFront(), it breaks --minimize
-                c.setLog()
+                g.app.setLog(c.frame.log)
                 # Selecting the new tab ensures focus is set.
                 master = getattr(frame.top, 'leo_master', None)
                 if master:  # master is a TabbedTopLevel.
@@ -3245,12 +3261,6 @@ class LoadManager:
         lm.globalSettingsDict['menus'] = None
         c.config.settingsDict['menus'] = None
 
-        # Common finishing code.
-        g.app.unlockLog()
-        g.app.writeWaitingLog(c)
-        c.setLog()
-        c.frame.log.enable(True)
-
         # chapterController.finishCreate must be called after the first real redraw
         # because it requires a valid value for c.rootPosition().
         if c.chapterController:
@@ -3260,6 +3270,17 @@ class LoadManager:
         if k:
             k.showStateAndMode()
         c.frame.initCompleteHint()
+        if not g.unitTesting:
+            if frameFactory := getattr(g.app.gui, 'frameFactory', None):
+                if (mf := frameFactory.masterFrame) and not mf.isVisible():
+                    if g.app.start_minimized:
+                        mf.showMinimized()
+                    elif g.app.start_maximized:
+                        mf.showMaximized()
+                    elif g.app.start_fullscreen:
+                        mf.showFullScreen()
+                    else:
+                        mf.show()
         c.outerUpdate()  # #181: Honor focus requests.
         c.initialFocusHelper()
 
@@ -3433,7 +3454,7 @@ class LoadManager:
             func = g.app.scanner_for_ext(ext)
             p = c.rootPosition()
             p.h = f"@auto {fn}" if func else f"@edit {fn}"
-            c.refreshFromDisk(p)  # pylint: disable=no-member
+            c.refreshFromDisk(p)
 
         c.mFileName = ''  # #3546: Do *not* automatically save the .leo file.
         c.frame.title = c.computeTabTitle()
@@ -3501,18 +3522,13 @@ class LoadManager:
         lm = self
         fc = c.fileCommands
         fn = c.mFileName
-        if not fn:
-            return
-        if not os.path.exists(fn):
-            return
-        if not lm.isLeoFile(fn):
+        if not fn or not os.path.exists(fn) or not lm.isLeoFile(fn):
             return
         # Re-read the file.
         c.fileCommands.initIvars()
         try:
             g.app.reverting = True
             v = fc.getAnyLeoFileByName(fn, readAtFileNodesFlag=True)
-            # Report failure.
             if not v:
                 g.error(f"Revert failed: {fn!r}")
                 return
@@ -3521,6 +3537,8 @@ class LoadManager:
                 sc.createAllButtons()
             if not g.unitTesting:
                 g.es_print(f"Reverted {c.fileName()}")
+            # #5126: Show the proper node.
+            c.redraw()
         finally:
             g.app.reverting = False
 
@@ -3635,13 +3653,12 @@ class RecentFilesManager:
         """Clear the recent files list, then add the present file."""
         rf = self
         menu, u = c.frame.menu, c.undoer
-        bunch = u.beforeClearRecentFiles()
-        recentFilesMenu = menu.getMenu(self.recentFilesMenuName)
-        menu.deleteRecentFilesMenuItems(recentFilesMenu)
-        rf.recentFiles = [c.fileName()]
-        for frame in g.app.windowList:
-            rf.createRecentFilesMenuItems(frame.c)
-        u.afterClearRecentFiles(bunch)
+        with u.change_recent_files():
+            recentFilesMenu = menu.getMenu(self.recentFilesMenuName)
+            menu.deleteRecentFilesMenuItems(recentFilesMenu)
+            rf.recentFiles = [c.fileName()]
+            for frame in g.app.windowList:
+                rf.createRecentFilesMenuItems(frame.c)
         # Write the file immediately.
         rf.writeRecentFilesFile(c)
 

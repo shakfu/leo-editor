@@ -14,45 +14,14 @@ import sys
 import textwrap
 from time import sleep
 from typing import Any, cast, TYPE_CHECKING
-from leo.core import (
-    leoColor,
-    leoGlobals as g,
-    leoGui,
-)
-from leo.core.leoQt import (
-    ButtonRole,
-    Checked,
-    DialogCode,
-    Icon,
-    Information,
-    Policy,
-    Qsci,
-    Qt,
-    QtCore,
-    QtGui,
-    QtSvg,
-    QtWidgets,
-    Unchecked,
-)
-
-from leo.core.leoQt import (
-    Shadow,
-    Shape,
-    StandardButton,
-    Weight,
-    WindowType,
-)
+from leo.core import leoColor, leoGui
+from leo.core import leoGlobals as g
+from PyQt6 import Qsci, QtCore, QtGui, QtSvg, QtWidgets
+from PyQt6.QtCore import Qt
 from leo.core.leoTips import UserTip
-from leo.plugins import (
-    qt_commands,
-    qt_events,
-    qt_frame,
-    qt_idle_time,
-)
+from leo.plugins import qt_events, qt_frame, qt_idle_time
 from leo.plugins.qt_text import QTextMixin
 
-assert Qt
-assert qt_commands
 QWidget = QtWidgets.QWidget
 # @-<< qt_gui imports  >>
 # @+<< qt_gui annotations >>
@@ -88,8 +57,6 @@ if TYPE_CHECKING:  # pragma: no cover
 def init() -> bool:
     if g.unitTesting:  # Not Ok for unit testing!
         return False
-    if not QtCore:
-        return False
     if g.app.gui:
         return g.app.gui.guiName() == 'qt'
     g.app.gui = LeoQtGui()
@@ -108,7 +75,6 @@ class LeoQtGui(leoGui.LeoGui):
         """Ctor for LeoQtGui class."""
         super().__init__('qt')  # Initialize the base class.
         self.active = True
-        self.consoleOnly = False  # Console is separate from the log.
         self.iconimages: dict[str, QIcon] = {}  # Keys are paths, values are Icons.
         self.globalFindDialog: QDialog | None = None
         self.idleTimeClass = qt_idle_time.IdleTime
@@ -249,7 +215,7 @@ class LeoQtGui(leoGui.LeoGui):
         slant: str,
         weight: str,
         defaultSize: int = 12,
-        tag='',
+        tag: str = '',
     ) -> QFont | None:
         """Required to handle syntax coloring."""
         if isinstance(size, str):
@@ -266,6 +232,7 @@ class LeoQtGui(leoGui.LeoGui):
             i_size = 0
         if i_size < 1:
             i_size = defaultSize
+        Weight = QtGui.QFont.Weight
         d = {
             'black': Weight.Black,
             'bold': Weight.Bold,
@@ -463,6 +430,7 @@ class LeoQtGui(leoGui.LeoGui):
     # @+node:ekr.20180117053546.1: *3* LeoQtGui.show_tips & helpers
     @g.command('show-tips')
     def show_next_tip(self, event: LeoKeyEvent | None = None) -> None:
+        """Show the next tip"""
         if c := g.app.log and g.app.log.c:
             g.app.gui.show_tips(c)
 
@@ -474,9 +442,10 @@ class LeoQtGui(leoGui.LeoGui):
             c = g.app.log.c
             self.leo_checked = True
             self.setObjectName('TipMessageBox')
-            self.setIcon(Icon.Information)  # #2127.
+            self.setIcon(QtWidgets.QMessageBox.Icon.Information)  # #2127.
             self.setWindowTitle('Leo Tips')
             self.setText(repr(tip))
+            ButtonRole = QtWidgets.QMessageBox.ButtonRole
             self.next_tip_button = self.addButton('Show Next Tip', ButtonRole.ActionRole)
             self.addButton('Ok', ButtonRole.YesRole)
             c.styleSheetManager.set_style_sheets(w=self)
@@ -486,9 +455,10 @@ class LeoQtGui(leoGui.LeoGui):
             checkbox.setObjectName('TipCheckbox')
             checkbox.setText('Show Tip On Startup')
             # #2383: State is a tri-state, so use the official constants.
-            checkbox.setCheckState(Checked if checked else Unchecked)  # #2127.
+            checkbox.setCheckState(
+                Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+            )  # #2127.
             checkbox.stateChanged.connect(controller.onClick)
-            # A mypy bug? layout is a QGridLayout. mypy thinks it's a plain QLayout.
             layout.addWidget(checkbox, 4, 0, -1, -1)  # type:ignore
             if 0:  # Does not work well.
                 sizePolicy = QtWidgets.QSizePolicy
@@ -567,7 +537,7 @@ class LeoQtGui(leoGui.LeoGui):
 
     # @+node:ekr.20110605121601.18487: *3* LeoQtGui: Dialogs & panels
     # @+node:ekr.20231010004932.1: *4* LeoQtGui._save/_restore_focus
-    def _save_focus(self, c):
+    def _save_focus(self, c: Cmdr) -> None:
         """
         Save the data needed to restore focus to the body.
 
@@ -576,7 +546,7 @@ class LeoQtGui(leoGui.LeoGui):
         """
         c.p.saveCursorAndScroll()
 
-    def _restore_focus(self, c):
+    def _restore_focus(self, c: Cmdr) -> None:
         """Restore focus to the body pane."""
         # Fix #3601 by brute force.
         c.bringToFront()
@@ -585,13 +555,13 @@ class LeoQtGui(leoGui.LeoGui):
 
     # @+node:ekr.20110605121601.18488: *4* LeoQtGui.alert
     def alert(self, c: Cmdr, message: str) -> None:
-        if g.unitTesting:
-            return
         dialog = QtWidgets.QMessageBox(None)
         dialog.setWindowTitle('Alert')
         dialog.setText(message)
-        dialog.setIcon(Icon.Warning)
-        dialog.addButton('Ok', ButtonRole.YesRole)
+        dialog.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+        dialog.addButton('Ok', QtWidgets.QMessageBox.ButtonRole.YesRole)
+        if g.unitTesting:
+            return
         try:
             c.in_qt_dialog = True
             dialog.raise_()
@@ -694,8 +664,6 @@ class LeoQtGui(leoGui.LeoGui):
         email: str,
     ) -> None:
         """Create and run a qt About Leo dialog."""
-        if g.unitTesting:
-            return
 
         # Create the dialog.
         top_frame: QWidget | None = c.frame.top if c else None
@@ -705,9 +673,12 @@ class LeoQtGui(leoGui.LeoGui):
         if sheet := w.styleSheet():
             dialog.setStyleSheet(sheet)
         dialog.setText(f"{version}\n{theCopyright}\n{url}\n{email}")
-        dialog.setIcon(Icon.Information)
-        yes = dialog.addButton('Ok', ButtonRole.YesRole)
+        dialog.setIcon(QtWidgets.QMessageBox.Icon.Information)
+        yes = dialog.addButton('Ok', QtWidgets.QMessageBox.ButtonRole.YesRole)
         dialog.setDefaultButton(yes)
+
+        if g.unitTesting:
+            return
 
         # Run the dialog, saving and restoring focus.
         try:
@@ -732,7 +703,7 @@ class LeoQtGui(leoGui.LeoGui):
 
         init - a datetime, default now
         step_min - a dict, keys are QtWidgets.QDateTimeEdit Sections, like
-          QtWidgets.QDateTimeEdit.MinuteSection, and values are integers,
+          QtWidgets.QDateTimeEdit.Section.MinuteSection, and values are integers,
           the minimum amount that section of the date/time changes
           when you roll the mouse wheel.
 
@@ -740,7 +711,7 @@ class LeoQtGui(leoGui.LeoGui):
 
             g.app.gui.runAskDateTimeDialog(c, 'When?',
                 message="When is it?",
-                step_min={QtWidgets.QDateTimeEdit.MinuteSection: 5})
+                step_min={QtWidgets.QDateTimeEdit.Section.MinuteSection: 5})
 
         """
 
@@ -749,7 +720,7 @@ class LeoQtGui(leoGui.LeoGui):
         class DateTimeEditStepped(QtWidgets.QDateTimeEdit):
             """
             QDateTimeEdit which allows you to set minimum steps on fields, e.g.
-              DateTimeEditStepped(parent, {QtWidgets.QDateTimeEdit.MinuteSection: 5})
+              DateTimeEditStepped(parent, {QtWidgets.QDateTimeEdit.Section.MinuteSection: 5})
             for a minimum 5 minute increment on the minute field.
             """
 
@@ -790,18 +761,17 @@ class LeoQtGui(leoGui.LeoGui):
                 self.dt = DateTimeEditStepped(init=init, step_min=step_min)
                 self.dt.setCalendarPopup(True)
                 layout.addWidget(self.dt)
+                StandardButton = QtWidgets.QDialogButtonBox.StandardButton
                 buttonBox = QtWidgets.QDialogButtonBox(StandardButton.Ok | StandardButton.Cancel)
                 layout.addWidget(buttonBox)
                 buttonBox.accepted.connect(self.accept)
                 buttonBox.rejected.connect(self.reject)
 
         # @-<< define date/time classes >>
-        if g.unitTesting:
-            return None
         if step_min is None:
             step_min = {}
         if not init:
-            init = dt.datetime.now(tz=dt.timezone.utc)
+            init = dt.datetime.now(tz=dt.UTC)
         top_frame: QWidget | None = c.frame.top if c else None
         dialog = Calendar(top_frame, message=message, init=init, step_min=step_min)
         if c:
@@ -811,6 +781,10 @@ class LeoQtGui(leoGui.LeoGui):
                 dialog.setStyleSheet(sheet)
             dialog.setStyleSheet(c.active_stylesheet)
             dialog.setWindowTitle(title)
+
+            if g.unitTesting:
+                return None
+
             try:
                 c.in_qt_dialog = True
                 dialog.raise_()
@@ -819,9 +793,11 @@ class LeoQtGui(leoGui.LeoGui):
                 c.in_qt_dialog = False
         else:
             dialog.setWindowTitle(title)
+            if g.unitTesting:
+                return None
             dialog.raise_()
             val = dialog.exec()
-        if val == DialogCode.Accepted:
+        if val == QtWidgets.QDialog.DialogCode.Accepted:
             return dialog.dt.dateTime().toPyDateTime()
         return None
 
@@ -835,9 +811,6 @@ class LeoQtGui(leoGui.LeoGui):
         okButtonText: str | None = None,
     ) -> int | None:
         """Create and run askOkCancelNumber dialog ."""
-        if g.unitTesting:
-            return None
-        # n,ok = QtWidgets.QInputDialog.getDouble(None,title,message)
         dialog = QtWidgets.QInputDialog()
         ssm = g.app.gui.styleSheetManagerClass(c)
         w = ssm.get_master_widget()
@@ -850,6 +823,10 @@ class LeoQtGui(leoGui.LeoGui):
         if okButtonText:
             dialog.setOkButtonText(okButtonText)
         self.attachLeoIcon(dialog)
+
+        if g.unitTesting:
+            return None
+
         dialog.raise_()
         ok = dialog.exec()
         if not ok:
@@ -877,8 +854,6 @@ class LeoQtGui(leoGui.LeoGui):
 
         wide - edit a long string
         """
-        if g.unitTesting:
-            return None
         dialog = QtWidgets.QInputDialog()
         ssm = g.app.gui.styleSheetManagerClass(c)
         w = ssm.get_master_widget()
@@ -894,6 +869,10 @@ class LeoQtGui(leoGui.LeoGui):
         if okButtonText:
             dialog.setOkButtonText(okButtonText)
         self.attachLeoIcon(dialog)
+
+        if g.unitTesting:
+            return None
+
         dialog.raise_()
         ok = dialog.exec()
         return str(dialog.textValue()) if ok else None
@@ -903,8 +882,6 @@ class LeoQtGui(leoGui.LeoGui):
         self, c: Cmdr, title: str, message: str | None = None, text: str = "Ok"
     ) -> None:
         """Create and run a qt askOK dialog ."""
-        if g.unitTesting:
-            return
 
         # Create the dialog.
         top_frame: QWidget | None = c.frame.top if c else None
@@ -912,9 +889,12 @@ class LeoQtGui(leoGui.LeoGui):
         dialog.setWindowTitle(title)
         if message:
             dialog.setText(message)
-        dialog.setIcon(Information.Information)
-        yes = dialog.addButton(text, ButtonRole.YesRole)
+        dialog.setIcon(QtWidgets.QMessageBox.Icon.Information)
+        yes = dialog.addButton(text, QtWidgets.QMessageBox.ButtonRole.YesRole)
         dialog.setDefaultButton(yes)  # 2023/10/10.
+
+        if g.unitTesting:
+            return
 
         # Run the dialog.
         try:
@@ -944,16 +924,13 @@ class LeoQtGui(leoGui.LeoGui):
         Return one of ('yes', 'no', 'cancel', 'yes-to-all').
 
         """
-        if g.unitTesting:
-            return 'cancel'
-
         # Create the dialog.
         top_frame: QWidget | None = c.frame.top if c else None
         dialog = QtWidgets.QMessageBox(top_frame)
+        ButtonRole = QtWidgets.QMessageBox.ButtonRole
         if message:
             dialog.setText(message)
-
-        dialog.setIcon(Information.Warning)
+        dialog.setIcon(QtWidgets.QMessageBox.Icon.Information.Warning)
         dialog.setWindowTitle(title)
 
         yes = dialog.addButton(yesMessage, ButtonRole.YesRole)
@@ -970,8 +947,13 @@ class LeoQtGui(leoGui.LeoGui):
             yes_to_all.setObjectName('yes-to-all')
 
         dialog.setDefaultButton(
-            yes if defaultButton == 'Yes' else no if defaultButton == 'No' else cancel
-        )
+            yes if defaultButton == 'Yes'
+            else no if defaultButton == 'No'
+            else cancel
+        )  # fmt: skip
+
+        if g.unitTesting:
+            return 'cancel'
 
         # Run the dialog, saving and restoring focus.
         try:
@@ -1007,12 +989,11 @@ class LeoQtGui(leoGui.LeoGui):
         - `yes_all`: bool - show YesToAll button
         - `no_all`: bool - show NoToAll button
         """
-        if g.unitTesting:
-            return 'no'
 
         # Create the dialog.
         top_frame: QWidget | None = c.frame.top if c else None
         dialog = QtWidgets.QMessageBox(top_frame)
+        ButtonRole = QtWidgets.QMessageBox.ButtonRole
 
         # #4012: set the button's name to the desired return value!
         cancel = dialog.addButton('Cancel', ButtonRole.RejectRole)
@@ -1035,8 +1016,11 @@ class LeoQtGui(leoGui.LeoGui):
         dialog.setWindowTitle(title)
         if message:
             dialog.setText(message)
-        dialog.setIcon(Information.Warning)
+        dialog.setIcon(QtWidgets.QMessageBox.Icon.Information.Warning)
         dialog.setDefaultButton(yes)
+
+        if g.unitTesting:
+            return 'no'
 
         if c:
             # Run the dialog, saving and restoring focus.
@@ -1378,14 +1362,12 @@ class LeoQtGui(leoGui.LeoGui):
             for theDir in (homeIconsDir, iconsDir):
                 fullname = g.finalize_join(theDir, name)
                 if g.os_path_exists(fullname):
-                    if 0:  # Not needed: use QTreeWidget.setIconsize.
-                        pixmap = QtGui.QPixmap()
-                        pixmap.load(fullname)
-                        image = QtGui.QIcon(pixmap)
+                    image = QtGui.QIcon(fullname)
+                    if image.isNull():
+                        g.trace(f"Null image: {fullname=}")
                     else:
-                        image = QtGui.QIcon(fullname)
-                    self.iconimages[name] = image
-                    return image
+                        self.iconimages[name] = image
+                        return image
             # No image found.
             return None
         except Exception:
@@ -1398,12 +1380,17 @@ class LeoQtGui(leoGui.LeoGui):
     def getImageImage(self, name: str) -> QPixmap | None:
         """Load the image in file named `name` and return it."""
         fullname = self.getImageFinder(name)
+        if not fullname:
+            return None
         try:
             pixmap = QtGui.QPixmap()
             pixmap.load(fullname)
+            if pixmap.isNull():
+                g.trace(f"Null pixmap: {name=} {fullname=}")
+                return None
             return pixmap
-        except Exception:
-            g.es("exception loading:", name)
+        except Exception as e:
+            g.trace(f"Exception {e} loading {name}")
             g.es_exception()
             return None
 
@@ -1425,21 +1412,24 @@ class LeoQtGui(leoGui.LeoGui):
         # "Just works" for --theme and theme .leo files *provided* that
         # theme .leo files actually contain these settings!
 
-        theme_name1 = getString('color-theme')
-        theme_name2 = getString('theme-name')
+        color_theme = getString('color-theme')
+        theme_name = getString('theme-name')
         roots = [
             g.os_path_join(g.computeHomeDir(), '.leo'),
             g.computeLeoDir(),
         ]
         theme_subs = [
-            "themes/{theme}/Icons",
-            "themes/{theme}",
-            "Icons/{theme}",
+            f"themes/{color_theme}/Icons",
+            f"themes/{theme_name}/Icons",
+            f"themes/{color_theme}",
+            f"themes/{theme_name}",
+            f"Icons/{color_theme}",
+            f"Icons/{theme_name}",
         ]
         # "." for icons referred to as Icons/blah/blah.png
         bare_subs = ["Icons", "."]
         paths = []
-        for theme_name in (theme_name1, theme_name2):
+        for theme_name in (color_theme, theme_name):
             for root in roots:
                 for sub in theme_subs:
                     paths.append(join(root, sub.format(theme=theme_name)))
@@ -1461,27 +1451,24 @@ class LeoQtGui(leoGui.LeoGui):
     # @+node:ekr.20110605121601.18518: *4* LeoQtGui.getTreeImage
     @functools.lru_cache(maxsize=128)
     def getTreeImage(self, c: Cmdr, path: str) -> tuple[QPixmap, int] | tuple[None, None]:
-        image = QtGui.QPixmap(path)
-        if image.height() > 0 and image.width() > 0:
-            return image, image.height()
+        pixmap = QtGui.QPixmap(path)
+        if pixmap.isNull():
+            g.trace(f"Null pixmap: {path=}")
+            return None, None
+        if pixmap.height() > 0 and pixmap.width() > 0:
+            return pixmap, pixmap.height()
         return None, None
 
     # @+node:ekr.20111215193352.10220: *3* LeoQtGui: Splash Screen
     # @+node:ekr.20110605121601.18479: *4* LeoQtGui.createSplashScreen
     def createSplashScreen(self) -> QWidget | None:
         """Put up a splash screen with Leo's logo."""
-        try:
-            QApplication = QtWidgets.QApplication
-            QPixmap = QtGui.QPixmap
-            QSvgRenderer = QtSvg.QSvgRenderer
-            QPainter = QtGui.QPainter
-            QImage = QtGui.QImage
-            QScreen = QtGui.QScreen
-        except Exception:
-            return None
-
-        Format_RGB32 = 4  # a Qt enumeration value
-
+        QApplication = QtWidgets.QApplication
+        # QPixmap = QtGui.QPixmap
+        QSvgRenderer = QtSvg.QSvgRenderer
+        QPainter = QtGui.QPainter
+        QImage = QtGui.QImage
+        QScreen = QtGui.QScreen
         splash = None
         for fn in (
             'SplashScreen.svg',  # Leo's licensed .svg logo.
@@ -1503,21 +1490,32 @@ class LeoQtGui(leoGui.LeoGui):
                     target_height_px = screen_height // 4
                     scaleby = target_height_px / svg_height
                     target_width_px = int(svg_width * scaleby)
-
-                    image = QImage(target_width_px, target_height_px, QImage.Format(Format_RGB32))
+                    image = QImage(
+                        target_width_px,
+                        target_height_px,
+                        QImage.Format(
+                            QImage.Format.Format_RGB32,
+                        ),
+                    )
+                    if image.isNull():
+                        g.trace(f"Null image: {path=}")
+                        continue
                     image.fill(0xFFFFFFFF)  # MUST fill background
                     painter = QPainter(image)
                     renderer.render(painter)
                     painter.end()
 
-                    pixmap = QPixmap.fromImage(image)
+                    pixmap = QtGui.QPixmap.fromImage(image)
                 else:
                     pixmap = QtGui.QPixmap(path)
-                if not pixmap.isNull():
-                    splash = QtWidgets.QSplashScreen(pixmap, WindowType.WindowStaysOnTopHint)
-                    splash.show()
-                    sleep(0.2)
-                    splash.repaint()
+                if pixmap.isNull():
+                    g.trace(f"Null pixmap: {path=}")
+                else:
+                    splash = QtWidgets.QSplashScreen(pixmap, Qt.WindowType.WindowStaysOnTopHint)
+                    if not g.unitTesting:  # PR #5082
+                        splash.show()
+                        sleep(0.2)
+                        splash.repaint()
                     break  # Done.
         return splash
 
@@ -1549,7 +1547,7 @@ class LeoQtGui(leoGui.LeoGui):
     assert QSignalSpy
 
     # @+node:ekr.20240521171848.1: *4* LeoQtGui.equalize_splitter
-    def equalize_splitter(self, splitter):
+    def equalize_splitter(self, splitter: Any) -> None:
         """Equalize all the splitter's contents."""
         if not splitter:
             return
@@ -1591,17 +1589,17 @@ class LeoQtGui(leoGui.LeoGui):
     # @+node:ekr.20110605121601.18522: *4* LeoQtGui.isTextWidget/Wrapper
     def isTextWidget(self, w: Any) -> bool:
         """Return True if w is some kind of Qt text widget."""
-        if Qsci:
-            return isinstance(w, (Qsci.QsciScintilla, QtWidgets.QTextEdit))
-        return isinstance(w, QtWidgets.QTextEdit)
+        return (
+            Qsci is not None and isinstance(w, Qsci.QsciScintilla)
+            or isinstance(w, QtWidgets.QTextEdit)
+        )  # fmt: skip
 
     def isTextWrapper(self, w: Any) -> bool:
         """Return True if w is a Text widget suitable for text-oriented commands."""
-        if w is None:
-            return False
-        if isinstance(w, (g.NullObject, g.TracingNullObject)):
-            return True
-        return issubclass(w.__class__, QTextMixin)
+        return (
+            isinstance(w, (g.NullObject, g.TracingNullObject))
+            or issubclass(w.__class__, QTextMixin)
+        )  # fmt: skip
 
     # @+node:ekr.20110605121601.18527: *4* LeoQtGui.widget_name
     def widget_name(self, w: QWidget) -> str:
@@ -1624,17 +1622,17 @@ class LeoQtGui(leoGui.LeoGui):
         self,
         parent: QWidget,
         name: str,
-        hPolicy: Policy | None = None,
-        vPolicy: Policy | None = None,
+        hPolicy: QtWidgets.QSizePolicy.Policy | None = None,
+        vPolicy: QtWidgets.QSizePolicy.Policy | None = None,
         lineWidth: int = 1,
-        shadow: Shadow | None = None,
-        shape: Shape | None = None,
+        shadow: QtWidgets.QFrame.Shadow | None = None,
+        shape: QtWidgets.QFrame.Shape | None = None,
     ) -> QFrame:
         """Create a Qt Frame."""
         if shadow is None:
-            shadow = Shadow.Plain
+            shadow = QtWidgets.QFrame.Shadow.Plain
         if shape is None:
-            shape = Shape.NoFrame
+            shape = QtWidgets.QFrame.Shape.NoFrame
 
         w = QtWidgets.QFrame(parent)
         self.setSizePolicy(w, kind1=hPolicy, kind2=vPolicy)
@@ -1685,8 +1683,8 @@ class LeoQtGui(leoGui.LeoGui):
         self,
         parent: QWidget,
         name: str,
-        hPolicy: Policy | None = None,
-        vPolicy: Policy | None = None,
+        hPolicy: QtWidgets.QSizePolicy.Policy | None = None,
+        vPolicy: QtWidgets.QSizePolicy.Policy | None = None,
     ) -> QTabWidget:
         w = QtWidgets.QTabWidget(parent)
         self.setSizePolicy(w, kind1=hPolicy, kind2=vPolicy)
@@ -1695,12 +1693,16 @@ class LeoQtGui(leoGui.LeoGui):
 
     # @+node:ekr.20190819091214.1: *4* LeoQtGui.setSizePolicy
     def setSizePolicy(
-        self, widget: QWidget, kind1: Policy | None = None, kind2: Policy | None = None
+        self,
+        widget: QWidget,
+        kind1: QtWidgets.QSizePolicy.Policy | None = None,
+        kind2: QtWidgets.QSizePolicy.Policy | None = None,
     ) -> None:
+        SizePolicy = QtWidgets.QSizePolicy.Policy
         if kind1 is None:
-            kind1 = Policy.Ignored
+            kind1 = SizePolicy.Ignored
         if kind2 is None:
-            kind2 = Policy.Ignored
+            kind2 = SizePolicy.Ignored
         sizePolicy = QtWidgets.QSizePolicy(kind1, kind2)
         sizePolicy.setHorizontalStretch(0)
         sizePolicy.setVerticalStretch(0)
@@ -1860,7 +1862,7 @@ class StyleSheetManager:
             path = g.finalize_join(directory, s)
             if g.os_path_exists(path):
                 return path
-        g.es_print('no icon found for:', setting)
+        g.es_print(f"no path for {setting=}\n")
         return None
 
     # @+node:ekr.20180316091920.1: *3* StyleSheetManager: Settings
@@ -1977,10 +1979,11 @@ class StyleSheetManager:
             if sheet == old_sheet:
                 break
         else:
-            g.trace('Too many iterations')
-        if to_do:
-            g.trace('Unresolved @constants')
-            g.printObj(to_do)
+            if trace:
+                g.trace('Too many iterations')
+                if to_do:
+                    g.trace('Unresolved @constants')
+                    g.printObj(to_do)
         sheet = self.resolve_urls(sheet)
         sheet = sheet.replace('\\\n', '')  # join lines ending in \
         return sheet
@@ -2145,16 +2148,15 @@ class StyleSheetManager:
                         g.trace(f"{url:35} ==> {path}")
                     old = mo.group(0)
                     new = f"url({path})"
-                    replacements.append(
-                        (old, new),
-                    )
+                    replacements.append((old, new))
                     break
             else:
-                g.trace(f"{url:35} ==> NOT FOUND")
-                if not paths_traced:
-                    paths_traced = True
-                    g.trace('Search paths...')
-                    g.printObj(directories)
+                if trace:
+                    g.trace(f"{url:35} ==> NOT FOUND")
+                    if not paths_traced:
+                        paths_traced = True
+                        g.trace('Search paths...')
+                        g.printObj(directories)
         # Pass 2: Now we can safely make the replacements.
         for old, new in reversed(replacements):
             sheet = sheet.replace(old, new)

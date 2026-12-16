@@ -295,7 +295,7 @@ def initVr(c: Cmdr, *, parent: QtWidgets.QWidget | None = None) -> None:
 
         got_docutils = True
     except ImportError:
-        g.es_print('Warning: viewrendered.py running without docutils.')
+        g.es_print_unique_message('viewrendered.py running without docutils.')
         got_docutils = False
 
     # init c.vr.
@@ -591,7 +591,7 @@ class ViewRenderedController(QtWidgets.QWidget):
         """Ctor for ViewRenderedController class."""
         self.c = c
         # Create the widget.
-        super().__init__(parent)
+        super().__init__(parent)  # ty:ignore
         self.create_pane(parent)
         # Ivars set by reloadSettings.
         self.auto_create: bool = False
@@ -847,7 +847,8 @@ class ViewRenderedController(QtWidgets.QWidget):
     # @+node:ekr.20191004143805.1: *5* vr.convert_to_asciidoctor
     def convert_to_asciidoctor(self, s: str) -> str:
         """Convert s to html using the asciidoctor or asciidoc processor."""
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         path = c.getPath(p)
         if not os.path.isdir(path):
             path = os.path.dirname(path)
@@ -996,7 +997,6 @@ class ViewRenderedController(QtWidgets.QWidget):
                 template_path = g.finalize_join(c.getPath(p), untangle(c, child).strip())
             elif child.h == '@jinja inputs':
                 for template_var_node in child.children():
-                    # pylint: disable=line-too-long
                     template_data[template_var_node.h.replace('@jinja variable', '').strip()] = (
                         untangle(c, template_var_node).strip()
                     )
@@ -1052,7 +1052,7 @@ class ViewRenderedController(QtWidgets.QWidget):
             import nbformat
             from nbconvert import HTMLExporter
         except ImportError:
-            nbformat = None  # ty:ignore[invalid-assignment]
+            nbformat = None
 
         body = c.p.b.lstrip()
         if body.startswith('<'):
@@ -1159,7 +1159,8 @@ class ViewRenderedController(QtWidgets.QWidget):
         except ImportError:
             return ''
 
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         path = c.getPath(p)
         if not os.path.isdir(path):
             path = os.path.dirname(path)
@@ -1242,7 +1243,8 @@ class ViewRenderedController(QtWidgets.QWidget):
     # @+node:ekr.20191006155748.3: *5* vr.convert_to_pandoc
     def convert_to_pandoc(self, s: str) -> str:
         """Convert s to html using the asciidoctor or asciidoc processor."""
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         path = c.getPath(p)
         if not os.path.isdir(path):
             path = os.path.dirname(path)
@@ -1342,9 +1344,13 @@ class ViewRenderedController(QtWidgets.QWidget):
             import matplotlib
             import matplotlib.pyplot as plt
             from matplotlib import animation
+        except Exception:
+            g.missing('matplotlib', tag='viewrendered.py')
+            return
+        try:
             import numpy as np
         except Exception:
-            g.print_unique_message('VR: missing imports: cannot process @pyplot node')
+            g.missing('numpy', tag='viewrendered.py')
             return
         backend = plt.get_backend()  # Returns 'qtagg' initially.
         if backend != 'module://leo.plugins.pyplot_backend':
@@ -1411,7 +1417,8 @@ class ViewRenderedController(QtWidgets.QWidget):
     # @+node:ekr.20160920221324.1: *5* vr.convert_to_html
     def convert_to_html(self, s: str) -> str:
         """Convert s to html using docutils."""
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
 
         try:
             from docutils.core import publish_string
@@ -1532,7 +1539,8 @@ class ViewRenderedController(QtWidgets.QWidget):
     # @+node:ekr.20110321005148.14537: *4* vr.update_url
     def update_url(self, s: str, keywords: Any) -> None:
         """Display the url in `s` in the VR pane."""
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         colorizer = c.frame.body.colorizer
         language = colorizer.scanLanguageDirectives(p)
         if language == 'asciidoc':
@@ -1635,7 +1643,8 @@ class ViewRenderedController(QtWidgets.QWidget):
     # @+node:ekr.20110320120020.14476: *5* vr.must_update
     def must_update(self, keywords: Any) -> bool:
         """Return True if we must update the rendering pane."""
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         if g.unitTesting:
             return False
         if c != keywords.get('c') or not self.active:

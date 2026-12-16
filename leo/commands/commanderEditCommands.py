@@ -24,15 +24,16 @@ if TYPE_CHECKING:  # pragma: no cover
 @g.commander_command('add-comments')
 def addComments(self: Self, event: LeoKeyEvent | None = None) -> None:
     """Undoably add comments to the selected text."""
-    c, p, u, w = self, self.p, self.undoer, self.frame.body.wrapper
-    # "Before" snapshot.
-    bunch = u.beforeChangeBody(p)
-    # Make sure there is a selection.
-    head, lines, tail, oldSel, oldYview = self.getBodyLines()
-    if not lines:
+    c = self
+    p = c.p
+    u = c.undoer
+    w = c.frame.body.wrapper
+    head, lines, tail, _old_sel, old_y_scroll = self.getBodyLines()
+    if not lines:  # pragma: no cover
         g.warning('no text selected')
         return
-    # The default language in effect at p.
+
+    # Get the language in effect at p.
     language = c.frame.body.colorizer.scanLanguageDirectives(p)
     if c.hasAmbiguousLanguage(p):
         language = c.getLanguageAtCursor(p, language)
@@ -43,7 +44,8 @@ def addComments(self: Self, event: LeoKeyEvent | None = None) -> None:
         openDelim, closeDelim = d1 + ' ', ''
     else:
         openDelim, closeDelim = d2 + ' ', ' ' + d3
-    # Calculate the result.
+
+    # Calculate the results.
     result = []
     i: int | None = None
     for line in lines:
@@ -54,57 +56,52 @@ def addComments(self: Self, event: LeoKeyEvent | None = None) -> None:
             result.append(line[0:i] + openDelim + s + closeDelim + '\n')
         else:
             result.append(line)
-    # Set p.b and w's text first.
     middle = ''.join(result)
-    p.b = head + middle + tail  # Sets dirty and changed bits.
-    w.setAllText(head + middle + tail)
-    # Set the selection range and scroll position.
     i = len(head)
     j = max(i, len(head) + len(middle) - 1)
-    w.setSelectionRange(i, j, insert=j)
-    w.setYScrollPosition(oldYview)
-    # "after" snapshot.
-    u.afterChangeBody(p, 'Add Comments', bunch)
+    with u.change_node(p, 'add-comments'):
+        p.v.b = head + middle + tail
+        w.setAllText(head + middle + tail)
+        w.setSelectionRange(i, j, insert=j)
+        w.setYScrollPosition(old_y_scroll)
 
 
 # @+node:ekr.20171123135625.16: ** c_ec.convertAllBlanks
 @g.commander_command('convert-all-blanks')
 def convertAllBlanks(self: Self, event: LeoKeyEvent | None = None) -> None:
     """Convert all blanks to tabs in the selected outline."""
-    c, u = self, self.undoer
-    undoType = 'Convert All Blanks'
+    c = self
+    u = c.undoer
     current = c.p
     if g.app.batchMode:
-        c.notValidInBatchMode(undoType)
+        c.notValidInBatchMode('convert-all-blanks')
         return
     tabWidth = c.getTabWidth(c.p)
     count = 0
-    u.beforeChangeGroup(current, undoType)
-    for p in current.self_and_subtree():
-        innerUndoData = u.beforeChangeNodeContents(p)
-        if p == current:
-            if changed := c.convertBlanks():
-                count += 1
-        else:
-            changed = False
-            result = []
-            text = p.v.b
-            lines = text.split('\n')
-            for line in lines:
-                i, w = g.skip_leading_ws_with_indent(line, 0, tabWidth)
-                s = g.computeLeadingWhitespace(w, abs(tabWidth)) + line[i:]  # use positive width.
-                if s != line:
-                    changed = True
-                result.append(s)
-            if changed:
-                count += 1
-                p.setDirty()
-                p.setBodyString('\n'.join(result))
-                u.afterChangeNodeContents(p, undoType, innerUndoData)
-    u.afterChangeGroup(current, undoType)
-    if not g.unitTesting:
-        # Must come before c.redraw().
-        g.es("blanks converted to tabs in", count, "nodes")
+    with u.change_outline('convert-all-blanks'):
+        for p in current.self_and_subtree():
+            if p == current:
+                if changed := c.convertBlanks():
+                    count += 1
+            else:
+                changed = False
+                result = []
+                text = p.v.b
+                lines = text.split('\n')
+                for line in lines:
+                    i, w = g.skip_leading_ws_with_indent(line, 0, tabWidth)
+                    # use positive width.
+                    s = g.computeLeadingWhitespace(w, abs(tabWidth)) + line[i:]
+                    if s != line:
+                        changed = True
+                    result.append(s)
+                if changed:
+                    count += 1
+                    p.setDirty()
+                    p.b = '\n'.join(result)
+        if not g.unitTesting:
+            # Must come before c.redraw().
+            g.es("blanks converted to tabs in", count, "nodes")
 
 
 # @+node:ekr.20171123135625.17: ** c_ec.convertAllTabs
@@ -113,38 +110,36 @@ def convertAllTabs(self: Self, event: LeoKeyEvent | None = None) -> None:
     """Convert all tabs to blanks in the selected outline."""
     c = self
     u = c.undoer
-    undoType = 'Convert All Tabs'
     current = c.p
     if g.app.batchMode:
-        c.notValidInBatchMode(undoType)
+        c.notValidInBatchMode('convert-all-tabs')
         return
     tabWidth = c.getTabWidth(c.p)
     count = 0
-    u.beforeChangeGroup(current, undoType)
-    for p in current.self_and_subtree():
-        undoData = u.beforeChangeNodeContents(p)
-        if p == current:
-            if changed := self.convertTabs(event):
-                count += 1
-        else:
-            result = []
-            changed = False
-            text = p.v.b
-            lines = text.split('\n')
-            for line in lines:
-                i, w = g.skip_leading_ws_with_indent(line, 0, tabWidth)
-                s = g.computeLeadingWhitespace(w, -abs(tabWidth)) + line[i:]  # use negative width.
-                if s != line:
-                    changed = True
-                result.append(s)
-            if changed:
-                count += 1
-                p.setDirty()
-                p.setBodyString('\n'.join(result))
-                u.afterChangeNodeContents(p, undoType, undoData)
-    u.afterChangeGroup(current, undoType)
-    if not g.unitTesting:
-        g.es("tabs converted to blanks in", count, "nodes")
+    with u.change_outline('convert-all-tabs'):
+        for p in current.self_and_subtree():
+            if p == current:
+                if changed := self.convertTabs(event):
+                    count += 1
+            else:
+                result = []
+                changed = False
+                text = p.v.b
+                lines = text.split('\n')
+                for line in lines:
+                    i, w = g.skip_leading_ws_with_indent(line, 0, tabWidth)
+                    s = (
+                        g.computeLeadingWhitespace(w, -abs(tabWidth)) + line[i:]
+                    )  # use negative width.
+                    if s != line:
+                        changed = True
+                    result.append(s)
+                if changed:
+                    count += 1
+                    p.setDirty()
+                    p.b = '\n'.join(result)
+        if not g.unitTesting:
+            g.es("tabs converted to blanks in", count, "nodes")
 
 
 # @+node:ekr.20171123135625.18: ** c_ec.convertBlanks
@@ -154,47 +149,40 @@ def convertBlanks(self: Self, event: LeoKeyEvent | None = None) -> bool:
     Convert *all* blanks to tabs in the selected node.
     Return True if the the p.b was changed.
     """
-    c, p, u, w = self, self.p, self.undoer, self.frame.body.wrapper
-    # "Before" snapshot.
-    bunch = u.beforeChangeBody(p)
-    oldYview = w.getYScrollPosition()
+    c = self
+    p = c.p
+    u = c.undoer
+    w = c.frame.body.wrapper
     w.selectAllText()
-    head, lines, tail, oldSel, oldYview = c.getBodyLines()
+    head, lines, tail, _old_sel, old_y_scroll = self.getBodyLines()
     tabWidth = c.getTabWidth(c.p)
-    # Calculate the result.
     changed, result = False, []
     for line in lines:
         s = g.optimizeLeadingWhitespace(line, abs(tabWidth))  # Use positive width.
         if s != line:
             changed = True
         result.append(s)
-    if not changed:
+    if not changed:  # pragma: no cover
         return False
-    # Set p.b and w's text first.
     middle = ''.join(result)
-    p.b = head + middle + tail  # Sets dirty and changed bits.
-    w.setAllText(head + middle + tail)
-    # Select all text and set scroll position.
-    w.selectAllText()
-    w.setYScrollPosition(oldYview)
-    # "after" snapshot.
-    u.afterChangeBody(p, 'Convert Blanks', bunch)
-    return True
+    with u.change_node(p, 'convert-blanks'):
+        p.v.b = head + middle + tail
+        w.setAllText(head + middle + tail)
+        w.setYScrollPosition(old_y_scroll)
+        return True
 
 
 # @+node:ekr.20171123135625.19: ** c_ec.convertTabs
 @g.commander_command('convert-tabs')
 def convertTabs(self: Self, event: LeoKeyEvent | None = None) -> bool:
     """Convert all tabs to blanks in the selected node."""
-    c, p, u, w = self, self.p, self.undoer, self.frame.body.wrapper
-
-    # "Before" snapshot.
-    bunch = u.beforeChangeBody(p)
-    # Data...
+    c = self
+    p = c.p
+    u = c.undoer
+    w = c.frame.body.wrapper
     w.selectAllText()
-    head, lines, tail, oldSel, oldYview = self.getBodyLines()
+    head, lines, tail, _old_sel, old_y_scroll = self.getBodyLines()
     tabWidth = c.getTabWidth(c.p)
-    # Calculate the result.
     changed, result = False, []
     for line in lines:
         i, width = g.skip_leading_ws_with_indent(line, 0, tabWidth)
@@ -202,38 +190,31 @@ def convertTabs(self: Self, event: LeoKeyEvent | None = None) -> bool:
         if s != line:
             changed = True
         result.append(s)
-    if not changed:
+    if not changed:  # pragma: no cover
         return False
-
-    # Set p.b and w's text first.
-    middle = ''.join(result)
-    p.b = head + middle + tail  # Sets dirty and changed bits.
-    w.setAllText(head + middle + tail)
-
     # Calculate the proper selection range (i, j, ins).
+    middle = ''.join(result)
     i = len(head)
     j = max(i, len(head) + len(middle) - 1)
-
-    # Set the selection range and scroll position.
-    w.setSelectionRange(i, j, insert=j)
-    w.setYScrollPosition(oldYview)
-
-    # "after" snapshot.
-    u.afterChangeBody(p, 'Convert Tabs', bunch)
-    return True
+    with u.change_node(p, 'convert-tabs'):
+        p.v.b = head + middle + tail
+        w.setAllText(head + middle + tail)
+        w.setSelectionRange(i, j, insert=j)
+        w.setYScrollPosition(old_y_scroll)
+        return True
 
 
 # @+node:ekr.20171123135625.21: ** c_ec.dedentBody (unindent-region)
 @g.commander_command('unindent-region')
 def dedentBody(self: Self, event: LeoKeyEvent | None = None) -> None:
     """Remove one tab's worth of indentation from all presently selected lines."""
-    c, p, u, w = self, self.p, self.undoer, self.frame.body.wrapper
-
-    # Initial data.
+    c = self
+    p = c.p
+    u = c.undoer
+    w = c.frame.body.wrapper  # Only valid in body.
     sel_1, sel_2 = w.getSelectionRange()
     tab_width = c.getTabWidth(c.p)
-    head, lines, tail, oldSel, oldYview = self.getBodyLines()
-    bunch = u.beforeChangeBody(p)
+    head, lines, tail, _old_sel, old_y_scroll = self.getBodyLines()
 
     # Calculate the result.
     changed, result = False, []
@@ -246,13 +227,8 @@ def dedentBody(self: Self, event: LeoKeyEvent | None = None) -> None:
     if not changed:
         return
 
-    # Set p.b and w's text first.
     middle = ''.join(result)
-    all = head + middle + tail
-    p.b = all  # Sets dirty and changed bits.
-    w.setAllText(all)
-
-    # Calculate the proper selection range (i, j, ins).
+    new_s = head + middle + tail
     if sel_1 == sel_2:
         line = result[0]
         ins, width = g.skip_leading_ws_with_indent(line, 0, tab_width)
@@ -263,10 +239,11 @@ def dedentBody(self: Self, event: LeoKeyEvent | None = None) -> None:
         if middle.endswith('\n'):  # #1742.
             j -= 1
 
-    # Set the selection range and scroll position.
-    w.setSelectionRange(i, j, insert=j)
-    w.setYScrollPosition(oldYview)
-    u.afterChangeBody(p, 'Unindent Region', bunch)
+    with u.change_node(p, 'unindent-region'):
+        p.v.b = new_s
+        w.setAllText(new_s)
+        w.setSelectionRange(i, j, insert=j)
+        w.setYScrollPosition(old_y_scroll)
 
 
 # @+node:ekr.20171123135625.36: ** c_ec.deleteComments
@@ -287,16 +264,17 @@ def deleteComments(self: Self, event: LeoKeyEvent | None = None) -> None:
     *See also*: add-comments.
     """
     # @-<< deleteComments docstring >>
-    c, p, u, w = self, self.p, self.undoer, self.frame.body.wrapper
-
-    # "Before" snapshot.
-    bunch = u.beforeChangeBody(p)
+    c = self
+    p = c.p
+    u = c.undoer
+    w = c.frame.body.wrapper
 
     # Initial data.
-    head, lines, tail, oldSel, oldYview = self.getBodyLines()
+    head, lines, tail, old_sel, old_y_scroll = self.getBodyLines()
     if not lines:
         g.warning('no text selected')
         return
+
     # The default language in effect at p.
     language = c.frame.body.colorizer.scanLanguageDirectives(p)
     if c.hasAmbiguousLanguage(p):
@@ -336,22 +314,17 @@ def deleteComments(self: Self, event: LeoKeyEvent | None = None) -> None:
                 changed = True
             else:
                 result.append(s)
-    if not changed:
+    if not changed:  # pragma: no cover
         return
 
-    # Set p.b and w's text first.
     middle = ''.join(result)
-    p.b = head + middle + tail  # Sets dirty and changed bits.
-    w.setAllText(head + middle + tail)
-
-    # Set the selection range and scroll position.
     i = len(head)
     j = ins = max(i, len(head) + len(middle) - 1)
-    w.setSelectionRange(i, j, insert=ins)
-    w.setYScrollPosition(oldYview)
-
-    # "after" snapshot.
-    u.afterChangeBody(p, 'Delete Comments', bunch)
+    with u.change_node(p, 'delete-comments'):
+        p.v.b = head + middle + tail
+        w.setAllText(head + middle + tail)
+        w.setSelectionRange(i, j, insert=ins)
+        w.setYScrollPosition(old_y_scroll)
 
 
 # @+node:ekr.20171123135625.54: ** c_ec.editHeadline (edit-headline)
@@ -363,7 +336,7 @@ def editHeadline(self: Self, event: LeoKeyEvent | None = None) -> None:
     c = self
     k, tree = c.k, c.frame.tree
     if g.app.batchMode:
-        c.notValidInBatchMode("Edit Headline")
+        c.notValidInBatchMode('edit-headline')
         return
     tree.editLabel(c.p)
     if k:
@@ -397,10 +370,14 @@ def extract(self: Self, event: LeoKeyEvent | None = None) -> None:
 
     3. Otherwise, the first line becomes the child's headline, and all
        selected lines become the child's body text.
+
+    If the selected text is blank, the command does nothing.
     """
     # @-<< docstring for extract command >>
-    c, u, w = self, self.undoer, self.frame.body.wrapper
-    undoType = 'Extract'
+    c = self
+    u = c.undoer
+    w = c.frame.body.wrapper
+
     # Set data.
     head, lines, tail, oldSel, oldYview = c.getBodyLines()
     if not lines:
@@ -426,43 +403,38 @@ def extract(self: Self, event: LeoKeyEvent | None = None) -> None:
     else:
         h, b, middle = lines[0].strip(), lines[1:], ''
 
-    # Start the outer undo group.
-    u.beforeChangeGroup(c.p, undoType)
-    undoData = u.beforeInsertNode(c.p)
-    p = createFirstChildNode(c, c.p, h, ''.join(b))
-    u.afterInsertNode(p, undoType, undoData)
+    # Do nothing if the selected text is blank.
+    # Without this guard, extract would create a node with an empty headline.
+    if not h:
+        if not g.unitTesting:
+            g.warning('extract: nothing to extract')
+        return
 
-    # Start inner undo.
-    if oldSel:
-        i, j = oldSel
+    with u.change_outline('extract'):
+        p = createFirstChildNode(c, c.p, h, ''.join(b))
+        i, j = oldSel  # PR #5038
         w.setSelectionRange(i, j, insert=j)
-    bunch = u.beforeChangeBody(c.p)  # Not p.
 
-    # Update the text and selection
-    c.p.v.b = head + middle + tail  # Don't redraw.
-    w.setAllText(head + middle + tail)
-    i = len(head)
-    j = max(i, len(head) + len(middle) - 1)
-    w.setSelectionRange(i, j, insert=j)
+        # Update the text and selection
+        c.p.v.b = head + middle + tail  # Don't redraw.
+        w.setAllText(head + middle + tail)
+        i = len(head)
+        j = max(i, len(head) + len(middle) - 1)
+        w.setSelectionRange(i, j, insert=j)
 
-    # End the inner undo.
-    u.afterChangeBody(c.p, undoType, bunch)
+        # Scroll as necessary.
+        if oldYview:
+            w.setYScrollPosition(oldYview)
+        else:
+            w.seeInsertPoint()
 
-    # Scroll as necessary.
-    if oldYview:
-        w.setYScrollPosition(oldYview)
-    else:
-        w.seeInsertPoint()
-
-    # Add the changes to the outer undo group.
-    u.afterChangeGroup(c.p, undoType=undoType)
-    p.parent().expand()
-    c.redraw(p.parent())  # A bit more convenient than p.
-    c.bodyWantsFocus()
+        # Finish.
+        p.parent().expand()
+        c.p = p.parent()  # A bit more convenient than p.
+        c.bodyWantsFocus()
 
 
 # Compatibility
-
 g.command_alias('extractSection', extract)
 g.command_alias('extractPythonMethod', extract)
 
@@ -475,7 +447,7 @@ def createFirstChildNode(c: Cmdr, parent: Position, headline: str, body: str) ->
         body = ""
     p = parent.insertAsNthChild(0)
     p.initHeadString(headline)
-    p.setBodyString(body)
+    p.b = body
     p.setDirty()
     c.checkOutline()
     return p
@@ -538,6 +510,7 @@ def extractRef(c: Cmdr, s: str) -> str:
 
 
 # @+node:ekr.20171123135625.27: ** c_ec.extractSectionNames
+@g.commander_command('extract-section-names')
 @g.commander_command('extract-names')
 def extractSectionNames(self: Self, event: LeoKeyEvent | None = None) -> None:
     """
@@ -548,32 +521,24 @@ def extractSectionNames(self: Self, event: LeoKeyEvent | None = None) -> None:
     c = self
     current = c.p
     u = c.undoer
-    undoType = 'Extract Section Names'
-    body = c.frame.body
-    head, lines, tail, oldSel, oldYview = c.getBodyLines()
+    w = c.frame.body.wrapper
+    if not g.isTextWrapper(w):
+        return
+    head, lines, tail, old_sel, _old_y_view = c.getBodyLines()
+    i, j = old_sel
     if not lines:
         g.warning('No lines selected')
         return
-    found = False
+    name = None
     for s in lines:
         if name := findSectionName(c, s):
-            if not found:
-                u.beforeChangeGroup(current, undoType)  # first one!
-            undoData = u.beforeInsertNode(current)
-            p = createFirstChildNode(c, current, name, '')
-            u.afterInsertNode(p, undoType, undoData)
-            found = True
-    c.checkOutline()
-    if found:
-        u.afterChangeGroup(current, undoType)
-        c.redraw(p)
+            break
     else:
-        g.warning("selected text should contain section names")
-    # Restore the selection.
-    if not oldSel:
-        return  # PR #4812
-    i, j = oldSel
-    if w := body.wrapper:
+        g.warning('Found no section names')
+        return
+    with u.change_outline('extract-section-names'):
+        c.p = createFirstChildNode(c, current, name, '')
+        c.checkOutline()
         w.setSelectionRange(i, j)
         w.setFocus()
 
@@ -599,9 +564,10 @@ def findSectionName(self: Self, s: str) -> str:
 @g.commander_command('select-to-matching-bracket')
 def findMatchingBracket(self: Self, event: LeoKeyEvent | None = None) -> None:
     """Select the text between matching brackets."""
-    c, p = self, self.p
+    c = self
+    p = c.p
     if g.app.batchMode:
-        c.notValidInBatchMode("Match Brackets")
+        c.notValidInBatchMode('match-brackets')
         return
     language = c.getLanguage(p)
 
@@ -619,24 +585,21 @@ def alwaysIndentBody(self: Self, event: LeoKeyEvent | None = None) -> None:
     text. The @tabwidth directive in effect determines amount of
     indentation.
     """
-    c, p, u, w = self, self.p, self.undoer, self.frame.body.wrapper
-    if not event:
+    c = self
+    p = c.p
+    u = c.undoer
+    w = c.frame.body.wrapper
+    if not event:  # pragma: no cover
         return
-
     # #1801: Don't rely on bindings to ensure that we are editing the body.
     event_w = event and event.w
-    if event_w != w:
+    if event_w != w:  # pragma: no cover
         c.insertCharFromEvent(event)
         return
-
-    # "Before" snapshot.
-    bunch = u.beforeChangeBody(p)
-
     # Initial data.
     sel_1, sel_2 = w.getSelectionRange()
     tab_width = c.getTabWidth(p)
-    head, lines, tail, oldSel, oldYview = self.getBodyLines()
-
+    head, lines, tail, _old_sel, old_y_scroll = self.getBodyLines()
     # Calculate the result.
     changed, result = False, []
     for line in lines:
@@ -650,14 +613,8 @@ def alwaysIndentBody(self: Self, event: LeoKeyEvent | None = None) -> None:
             result.append('\n')  # #2418
     if not changed:
         return
-
-    # Set p.b and w's text first.
     middle = ''.join(result)
-    all = head + middle + tail
-    p.b = all  # Sets dirty and changed bits.
-    w.setAllText(all)
-
-    # Calculate the proper selection range (i, j, ins).
+    new_s = head + middle + tail
     if sel_1 == sel_2:
         line = result[0]
         i, width = g.skip_leading_ws_with_indent(line, 0, tab_width)
@@ -667,13 +624,11 @@ def alwaysIndentBody(self: Self, event: LeoKeyEvent | None = None) -> None:
         j = len(head) + len(middle)
         if middle.endswith('\n'):  # #1742.
             j -= 1
-
-    # Set the selection range and scroll position.
-    w.setSelectionRange(i, j, insert=j)
-    w.setYScrollPosition(oldYview)
-
-    # "after" snapshot.
-    u.afterChangeBody(p, 'Indent Region', bunch)
+    with u.change_node(p, 'always-indent-region'):
+        p.v.b = new_s
+        w.setAllText(new_s)
+        w.setSelectionRange(i, j, insert=j)
+        w.setYScrollPosition(old_y_scroll)
 
 
 # @+node:ekr.20210104123442.1: ** c_ec.indentBody (indent-region)
@@ -711,19 +666,19 @@ def indentBody(self: Self, event: LeoKeyEvent | None = None) -> None:
 @g.commander_command('insert-body-time')
 def insertBodyTime(self: Self, event: LeoKeyEvent | None = None) -> None:
     """Insert a time/date stamp at the cursor."""
-    c, p, u = self, self.p, self.undoer
+    c = self
+    p = c.p
+    u = c.undoer
     w = c.frame.body.wrapper
-    undoType = 'Insert Body Time'
-    if g.app.batchMode:
-        c.notValidInBatchMode(undoType)
+    if g.app.batchMode:  # pragma: no cover
+        c.notValidInBatchMode('insert-body-time')
         return
-    bunch = u.beforeChangeBody(p)
-    w.deleteTextSelection()
     s = self.getTime(body=True)
-    i = w.getInsertPoint()
-    w.insert(i, s)
-    p.v.b = w.getAllText()
-    u.afterChangeBody(p, undoType, bunch)
+    with u.change_node(p, 'insert-body-time'):
+        w.deleteTextSelection()
+        i = w.getInsertPoint()
+        w.insert(i, s)
+        p.v.b = w.getAllText()
 
 
 # @+node:ekr.20171123135625.52: ** c_ec.justify-toggle-auto
@@ -742,47 +697,6 @@ def justify_toggle_auto(self: Self, event: LeoKeyEvent | None = None) -> None:
         g.es("Autojustify off")
 
 
-# @+node:ekr.20190210095609.1: ** c_ec.line_to_headline
-@g.commander_command('line-to-headline')
-def line_to_headline(self: Self, event: LeoKeyEvent | None = None) -> None:
-    """
-    Create child node from the selected line.
-
-    Cut the selected line and make it the new node's headline
-    """
-    c, p, u, w = self, self.p, self.undoer, self.frame.body.wrapper
-    undoType = 'line-to-headline'
-    ins, s = w.getInsertPoint(), p.b
-    i = g.find_line_start(s, ins)
-    j = g.skip_line(s, i)
-    line = s[i:j].strip()
-    if not line:
-        return
-    u.beforeChangeGroup(p, undoType)
-
-    # Start outer undo.
-    undoData = u.beforeInsertNode(p)
-    p2 = p.insertAsLastChild()
-    p2.h = line
-    u.afterInsertNode(p2, undoType, undoData)
-
-    # "before" snapshot.
-    bunch = u.beforeChangeBody(p)
-    p.b = s[:i] + s[j:]
-    w.setInsertPoint(i)
-    p2.setDirty()
-    c.setChanged()
-
-    # "after" snapshot.
-    u.afterChangeBody(p, undoType, bunch)
-
-    # Finish outer undo.
-    u.afterChangeGroup(p, undoType=undoType)
-    p.expand()
-    c.redraw(p)
-    c.bodyWantsFocus()
-
-
 # @+node:ekr.20171123135625.11: ** c_ec.preferences
 @g.commander_command('settings')
 def preferences(self: Self, event: LeoKeyEvent | None = None) -> None:
@@ -791,24 +705,151 @@ def preferences(self: Self, event: LeoKeyEvent | None = None) -> None:
     c.openLeoSettings()
 
 
+# @+node:ekr.20261003045123.1: ** c_ec:promote-to-at-others
+@g.commander_command('promote-to-at-others')
+def promoteToAtOthers(self: Self, event: LeoKeyEvent | None = None) -> None:
+    # @+<< promote-to-at-others: docstring >>
+    # @+node:ekr.20261005135836.1: *3* << promote-to-at-others: docstring >>
+    """
+    c.p must contain exactly one @others directive.
+    Otherwise this command does nothing.
+
+    Undoably replace the @others with the properly indented contents of all
+    nodes included by the @others.
+    """
+    # @-<< promote-to-at-others: docstring >>
+    c = self
+    old_p = c.p
+    u = c.undoer
+    w = self.frame.body.wrapper  # Only valid in body pane.
+    c.endEditing()
+
+    # @+others  # Define helper functions.
+    # @+node:ekr.20261004172902.1: *3* function: find_at_others
+    at_others_pat = re.compile(r'(\s*)@others\n')
+
+    def find_at_others(p: Position) -> tuple[int, str]:
+        """
+        Find the @others directive, ignoring the possibility that
+        strings or comments might contain the match.
+
+        Return the indentation (leading ws) of the directive or -1 if not found.
+        """
+        results = []
+        for i, z in enumerate(g.splitLines(p.b)):
+            if m := at_others_pat.match(z):
+                results.append((i, m.group(1)))
+        if len(results) == 1:
+            return results[0]
+        g.error('c.p.b must contain exactly one @others directive')  # pragma: no cover
+        return -1, ''  # pragma: no cover
+
+    # @+node:ekr.20261004172905.1: *3* function: find_promotable_children
+    section_def_pat = re.compile(r'\s*\<\<(.*?)\>\>')
+
+    def find_promotable_children(p: Position) -> list[Position]:
+        """Find all children that aren't section definitions"""
+        return [z.copy() for z in p.children() if not section_def_pat.match(z.h)]
+
+    # @+node:ekr.20261004172906.1: *3* function: compute_new_body
+    def compute_new_body(i: int, p: Position, children: list[Position]) -> str:
+        """Compute the new body."""
+        lines = g.splitLines(p.b)
+        result = lines[:i]
+        for child in children:
+            result.extend([f"{indent}{z}" for z in g.splitLines(child.b)])
+            result.append('\n' if child.b.endswith('\n') else '\n\n')
+        result.extend(lines[i + 1 :])
+        return ''.join(result)
+
+    # @-others
+
+    i, indent = find_at_others(old_p)
+    if i == -1:  # pragma: no cover
+        return
+    children = find_promotable_children(old_p)
+    if not children:  # pragma: no cover
+        g.error('No promotable children')
+        return
+    new_body = compute_new_body(i, old_p, children)
+    j = old_p.b.find('@others') - len(indent)
+    with u.change_outline('promote-to-at-others'):
+        w.setSelectionRange(j, j, insert=j)
+        old_p.b = new_body
+        old_p.setDirty()
+        for child in reversed(children):
+            child.doDelete()
+        c.p = old_p
+        c.bodyWantsFocusNow()
+
+
+# @+node:ekr.20261003045316.1: ** c_ec.promoteSectionDefinition (promote-section-definition)
+@g.commander_command('promote-section-def')
+def promoteSectionDefinition(self: Self, event: LeoKeyEvent | None = None) -> None:
+    """
+    c.p must be a section definition node and an ancestor node must contain
+    exactly one section reference.
+    Otherwise, this command does nothing.
+
+    Undoably promote c.p.b into the nearest ancestor node containing the section
+    ref.
+    """
+    c = self
+    p = c.p
+    u = c.undoer
+    c.endEditing()
+
+    # Find the section ref, ignoring the possibility that
+    # strings or comments might contain the match.
+    section_def_pat = re.compile(r'(\s)*\<\<(.*?)\>\>')
+    m = section_def_pat.match(p.h)
+    if not m:
+        g.error('c.p must be a section definition node')
+        return
+    section_name = m.group(2).strip()
+    matches, rb, lb = [], '>>', '<<'
+    section_ref_pat = re.compile(rf"(\s*){lb}\s*({section_name})\s*{rb}")
+    for parent in p.parents():
+        for i, z in enumerate(g.splitLines(parent.b)):
+            if m := section_ref_pat.match(z):
+                matches.append((i, m, parent.copy()))
+        if matches:
+            break
+    if len(matches) != 1:
+        g.error(f"No unique ref to {lb} {section_name} {rb}")
+        return
+    i, m, parent = matches[0]
+    indent = m.group(1)
+    with u.change_outline('promote-section-def'):
+        # Set parent.b.
+        lines = g.splitLines(parent.b)
+        result = lines[:i]
+        result.extend([f"{indent}{z}" for z in g.splitLines(p.b)])
+        result.extend(lines[i + 1 :])
+        result.append('\n' if lines[-1].endswith('\n') else '\n\n')
+        parent.b = ''.join(result)
+        # Delete the definition node.
+        p.doDelete()
+        c.p = parent
+
+
 # @+node:ekr.20171123135625.40: ** c_ec.reformatBody
 @g.commander_command('reformat-body')
 def reformatBody(self: Self, event: LeoKeyEvent | None = None) -> None:
     """Reformat all paragraphs in the body."""
-    c, p = self, self.p
-    undoType = 'reformat-body'
-    w = c.frame.body.wrapper
-    c.undoer.beforeChangeGroup(p, undoType)
-    w.setInsertPoint(0)
-    while 1:
-        progress = w.getInsertPoint()
-        c.reformatParagraph(event, undoType=undoType)
-        ins = w.getInsertPoint()
-        s = w.getAllText()
-        w.setInsertPoint(ins)
-        if ins <= progress or ins >= len(s):
-            break
-    c.undoer.afterChangeGroup(p, undoType)
+    c = self
+    p = c.p
+    u = c.undoer
+    w = c.frame.body.wrapper  # Only valid in body.
+    with u.change_node(p, 'reformat-body'):
+        w.setInsertPoint(0)
+        while 1:
+            progress = w.getInsertPoint()
+            c.reformatParagraph(event, undoType='reformat-body')
+            ins = w.getInsertPoint()
+            s = w.getAllText()
+            if ins <= progress or ins >= len(s):
+                break
 
 
 # @+node:ekr.20171123135625.41: ** c_ec.reformatParagraph & helpers
@@ -829,7 +870,8 @@ def reformatParagraph(
     Paragraph is bound by start of body, end of body and blank lines. Paragraph is
     selected by position of current insertion cursor.
     """
-    c, w = self, self.frame.body.wrapper
+    c = self
+    w = c.frame.body.wrapper
     if g.app.batchMode:
         c.notValidInBatchMode("reformat-paragraph")
         return
@@ -840,10 +882,11 @@ def reformatParagraph(
     head, lines, tail = find_bound_paragraph(c)
     if not lines:
         return
-    oldSel, oldYview, original, pageWidth, tabWidth = rp_get_args(c)
+    old_ins = w.getInsertPoint()
+    old_sel, old_y_scroll, old_s, pageWidth, tabWidth = rp_get_args(c)
     indents, leading_ws = rp_get_leading_ws(c, lines, tabWidth)
     result = rp_wrap_all_lines(c, indents, leading_ws, lines, pageWidth)
-    rp_reformat(c, head, oldSel, oldYview, original, result, tail, undoType)
+    rp_reformat(c, head, old_ins, old_sel, old_y_scroll, old_s, result, tail, undoType)
 
 
 # @+node:ekr.20171123135625.43: *3* function: ends_paragraph & single_line_paragraph
@@ -903,14 +946,14 @@ def find_bound_paragraph(c: Cmdr) -> tuple[str, list[str], str]:
             head_lines.append(s)
     if started:
         head = ''.join(head_lines)
-        tail_lines = para_lines[i:] if ended else []  # pylint: disable=undefined-loop-variable
+        tail_lines = para_lines[i:] if ended else []
         tail = ''.join(tail_lines)
         return head, result, tail  # string, list, string
     return '', [], ''
 
 
 # @+node:ekr.20171123135625.45: *3* function: rp_get_args
-def rp_get_args(c: Cmdr) -> tuple[int, int, str, int, int]:
+def rp_get_args(c: Cmdr) -> tuple[tuple[int, int], int, str, int, int]:
     """Compute and return oldSel,oldYview,original,pageWidth,tabWidth."""
     body = c.frame.body
     w = body.wrapper
@@ -946,9 +989,10 @@ def rp_get_leading_ws(c: Cmdr, lines: list[str], tabWidth: int) -> tuple[list[in
 def rp_reformat(
     c: Cmdr,
     head: str,
-    oldSel: int,  # Not used.
-    oldYview: int,  # Not used.
-    original: str,
+    old_ins: int,
+    old_sel: tuple[int, int],
+    old_y_scroll: int,
+    old_s: str,
     result: str,
     tail: str,
     undoType: str,
@@ -956,38 +1000,35 @@ def rp_reformat(
     """Reformat the body and update the selection."""
     p, u, w = c.p, c.undoer, c.frame.body.wrapper
     s = head + result + tail
-    changed = original != s
-    bunch = u.beforeChangeBody(p)
-    if changed:
+    if old_s == s:
+        return
+    with u.change_node(p, undoType):
         w.setAllText(s)  # Destroys coloring.
 
-    # #1748: Always advance to the next paragraph.
-    i = len(head)
-    j = max(i, len(head) + len(result) - 1)
-    ins = j + 1
-    while ins < len(s):
-        i, j = g.getLine(s, ins)
-        line = s[i:j]
-        # It's annoying, imo, to treat @ lines differently.
-        if line.isspace():
-            ins = j + 1
-        else:
-            ins = i
-            break
-    ins = min(ins, len(s))
-    w.setSelectionRange(ins, ins, insert=ins)
+        # #1748: Always advance to the next paragraph.
+        i = len(head)
+        j = max(i, len(head) + len(result) - 1)
+        ins = j + 1
+        while ins < len(s):
+            i, j = g.getLine(s, ins)
+            line = s[i:j]
+            # It's annoying, imo, to treat @ lines differently.
+            if line.isspace():
+                ins = j + 1
+            else:
+                ins = i
+                break
+        ins = min(ins, len(s))
+        w.setSelectionRange(ins, ins, insert=ins)
 
-    # Show more lines, if they exist.
-    k = g.see_more_lines(s, ins, 4)
-    p.v.insertSpot = ins
-    w.see(k)  # New in 6.4. w.see works!
-    if not changed:
-        return
+        # Show more lines, if they exist.
+        k = g.see_more_lines(s, ins, 4)
+        p.v.insertSpot = ins
+        w.see(k)  # New in 6.4. w.see works!
 
-    # Finish.
-    p.v.b = s  # p.b would cause a redraw.
-    u.afterChangeBody(p, undoType, bunch)
-    w.setXScrollPosition(0)  # Never scroll horizontally.
+        # Finish.
+        p.v.b = s  # p.b would cause a redraw.
+        w.setXScrollPosition(0)  # Never scroll horizontally.
 
 
 # @+node:ekr.20171123135625.48: *3* function: rp_wrap_all_lines
@@ -1070,32 +1111,27 @@ def reformatSelection(
     """
     c = self
     p, u, w = c.p, c.undoer, c.frame.body.wrapper
-    if g.app.batchMode:
+    if g.app.batchMode:  # pragma: no cover
         c.notValidInBatchMode(undoType)
         return
-    bunch = u.beforeChangeBody(p)
-    oldSel, oldYview, original, pageWidth, tabWidth = rp_get_args(c)
     head, middle, tail = c.frame.body.getSelectionLines()
     lines = g.splitLines(middle)
-    if not lines:
+    if not lines:  # pragma: no cover
         return
+    _old_sel, _old_y_scroll, old_s, pageWidth, tabWidth = rp_get_args(c)
     indents, leading_ws = rp_get_leading_ws(c, lines, tabWidth)
     result = rp_wrap_all_lines(c, indents, leading_ws, lines, pageWidth)
     s = head + result + tail
-    if s == original:
+    if s == old_s:
         return
-
-    # Update the text and the selection.
-    w.setAllText(s)  # Destroys coloring.
     i = len(head)
     j = max(i, len(head) + len(result) - 1)
     j = min(j, len(s))
-    w.setSelectionRange(i, j, insert=j)
-
-    # Finish.
-    p.v.b = s  # p.b would cause a redraw.
-    u.afterChangeBody(p, undoType, bunch)
-    w.setXScrollPosition(0)  # Never scroll horizontally.
+    with u.change_node(p, undoType):
+        w.setAllText(s)  # Destroys coloring.
+        w.setSelectionRange(i, j, insert=j)
+        p.v.b = s  # p.b would cause a redraw.
+        w.setXScrollPosition(0)  # Never scroll horizontally.
 
 
 # @+node:ekr.20171123135625.12: ** c_ec.show/hide/toggleInvisibles
@@ -1144,12 +1180,13 @@ def showInvisiblesHelper(c: Cmdr, val: Value) -> None:
 @g.commander_command('toggle-angle-brackets')
 def toggleAngleBrackets(self: Self, event: LeoKeyEvent | None = None) -> None:
     """Add or remove double angle brackets from the headline of the selected node."""
-    c, p, u = self, self.p, self.undoer
-    if g.app.batchMode:
-        c.notValidInBatchMode("Toggle Angle Brackets")
+    c = self
+    p = c.p
+    u = c.undoer
+    if g.app.batchMode:  # pragma: no cover
+        c.notValidInBatchMode('toggle-angle-brackets')
         return
     c.endEditing()
-    data = u.beforeChangeHeadline(p)
     s = p.h.strip()
     # 2019/09/12: Guard against black.
     lt = "<<"
@@ -1162,11 +1199,9 @@ def toggleAngleBrackets(self: Self, event: LeoKeyEvent | None = None) -> None:
         s = s.strip()
     else:
         s = g.angleBrackets(' ' + s + ' ')
-    p.setHeadString(s)
-    u.afterChangeHeadline(p, 'toggle-angle-brackets', data)
-    p.setDirty()  # #1449.
-    c.setChanged()  # #1449.
-    c.redrawAndEdit(p, selectAll=True)
+    with u.change_node(p, 'toggle-angle-brackets'):
+        p.setHeadString(s)
+        u.redraw_and_edit(p)
 
 
 # @+node:ekr.20171123135625.49: ** c_ec.unformatParagraph & helper
@@ -1213,27 +1248,25 @@ def unreformat(
     p, u, w = c.p, c.undoer, c.frame.body.wrapper
     s = head + result + tail
     ins = max(len(head), len(head) + len(result) - 1)
-    bunch = u.beforeChangeBody(p)
-    w.setAllText(s)  # Destroys coloring.
-    if original != s:
-        p.v.b = w.getAllText()
-        u.afterChangeBody(p, undoType, bunch)
-    # Advance to the next paragraph.
-    ins += 1  # Move past the selection.
-    while ins < len(s):
-        i, j = g.getLine(s, ins)
-        line = s[i:j]
-        if line.isspace():
-            ins = j + 1
-        else:
-            ins = i
-            break
-    c.recolor()  # Required.
-    w.setSelectionRange(ins, ins, insert=ins)
-    # More useful than for reformat-paragraph.
-    w.see(ins)
-    # Make sure we never scroll horizontally.
-    w.setXScrollPosition(0)
+    with u.change_node(p, undoType):
+        w.setAllText(s)  # Destroys coloring.
+        if original != s:
+            p.v.b = w.getAllText()
+        # Advance to the next paragraph.
+        ins += 1  # Move past the selection.
+        while ins < len(s):
+            i, j = g.getLine(s, ins)
+            line = s[i:j]
+            if line.isspace():
+                ins = j + 1
+            else:
+                ins = i
+                break
+        w.setSelectionRange(ins, ins, insert=ins)
+        # More useful than for reformat-paragraph.
+        w.see(ins)
+        # Make sure we never scroll horizontally.
+        w.setXScrollPosition(0)
 
 
 # @+node:ekr.20180410054716.1: ** c_ec: insert-jupyter-toc & insert-markdown-toc
@@ -1261,16 +1294,15 @@ def insert_toc(c: Cmdr, kind: str) -> None:
     p, u = c.p, c.undoer
     w = c.frame.body.wrapper
     undoType = f"Insert {kind.capitalize()} TOC"
-    if g.app.batchMode:
+    if g.app.batchMode:  # pragma: no cover
         c.notValidInBatchMode(undoType)
         return
-    bunch = u.beforeChangeBody(p)
-    w.deleteTextSelection()
     s = make_toc(c, kind=kind, root=c.p)
-    i = w.getInsertPoint()
-    w.insert(i, s)
-    p.v.b = w.getAllText()
-    u.afterChangeBody(p, undoType, bunch)
+    with u.change_node(p, undoType):
+        w.deleteTextSelection()
+        i = w.getInsertPoint()
+        w.insert(i, s)
+        p.v.b = w.getAllText()
 
 
 # @+node:ekr.20180410054926.1: *3* make_toc

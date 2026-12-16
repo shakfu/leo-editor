@@ -2,8 +2,11 @@
 # @+node:ekr.20220822082042.1: * @file ../unittests/core/test_leoImport.py
 """Tests of leoImport.py"""
 
+from __future__ import annotations
 import io
 import os
+import tempfile
+from unittest import mock
 from leo.unittests.plugins.test_importers import BaseTestImporter
 from leo.core import leoImport
 from leo.core import leoGlobals as g
@@ -88,16 +91,14 @@ class TestLeoImport(BaseTestImporter):
             (0, 'def eggs', 'def eggs():\n    pass\n\n'),
             (0, 'class NewClass', 'class NewClass\n    def f1(self):\n        pass\n'),
         )
-        # Don't call run_test.
-        self.check_outline(target, expected_results)
 
-        # Test undo
-        u.undo()
-        self.assertEqual(target.b, body_1, msg='undo test')
-        self.assertFalse(target.hasChildren(), msg='undo test')
-        # Test redo
-        u.redo()
-        self.check_outline(target, expected_results)
+        # Test undo/redo.
+        for _i in range(3):
+            self.check_outline(target, expected_results)
+            u.undo()
+            self.assertEqual(target.b, body_1, msg='undo test')
+            self.assertFalse(target.hasChildren(), msg='undo test')
+            u.redo()
 
     # @+node:ekr.20250807095221.1: *3* TestLeoImport.test_rust_importer_parse_body
     def test_rust_importer_parse_body(self):
@@ -128,16 +129,14 @@ class TestLeoImport(BaseTestImporter):
             (0, 'fn spam', '@language rust\n\nfn spam() {\n    println!("spam");\n}\n\n'),
             (0, 'fn eggs', 'fn eggs() {\n    println!("eggs");\n}\n\n'),
         )
-        # Don't call run_test.
-        self.check_outline(target, expected_results)
 
-        # Test undo
-        u.undo()
-        self.assertEqual(target.b, body_1, msg='undo test')
-        self.assertFalse(target.hasChildren(), msg='undo test')
-        # Test redo
-        u.redo()
-        self.check_outline(target, expected_results)
+        # Test undo/redo.
+        for _i in range(3):
+            self.check_outline(target, expected_results)
+            u.undo()
+            self.assertEqual(target.b, body_1, msg='undo test')
+            self.assertFalse(target.hasChildren(), msg='undo test')
+            u.redo()
 
     # @+node:ekr.20230715004610.1: *3* TestLeoImport.slow_test_ric_run
     def slow_test_ric_run(self):
@@ -218,16 +217,15 @@ class TestLeoImport(BaseTestImporter):
                 '\tpass\n'
             ),
         )  # fmt: skip
-        # Don't call run_test.
-        self.check_outline(target, expected_results)
 
         # Test undo
-        u.undo()
-        self.assertEqual(target.b, body_1, msg='undo test')
-        self.assertFalse(target.hasChildren(), msg='undo test')
-        # Test redo
-        u.redo()
-        self.check_outline(target, expected_results)
+        for _i in range(3):
+            self.check_outline(target, expected_results)
+            u.undo()
+            self.assertEqual(target.b, body_1, msg='undo test')
+            self.assertFalse(target.hasChildren(), msg='undo test')
+            # Test redo
+            u.redo()
 
     # @+node:vv.20260808220000.1: *3* TestLeoImport.test_languageForExtension
     def test_languageForExtension(self):
@@ -246,6 +244,53 @@ class TestLeoImport(BaseTestImporter):
         self.assertEqual(ic.languageForExtension('.w'), 'c')
         # A genuinely unknown extension resolves to ''.
         self.assertEqual(ic.languageForExtension('.zzz_no_such_ext'), '')
+
+    # @+node:alpenj.20261206000000.1: *3* TestLeoImport.test_export_commands_write_utf8
+    def test_export_commands_write_utf8(self):
+        """
+        export-headlines, outline-to-noweb and remove-sentinels must write
+        the encoding Leo computed for the outline (utf-8 by default), not
+        the locale's encoding, which is cp949 or cp1252 on many Windows
+        systems.
+        """
+        c = self.c
+        ic = c.importCommands
+        text = 'Łukasz ✨'
+        p = c.p
+        p.h = text
+        p.b = f'{text}\n'
+        real_open = open
+
+        def locale_open(file, mode='r', *args, **kwargs):
+            # Simulate a Windows locale that can't encode the text.
+            if 'b' not in mode and not args and 'encoding' not in kwargs:
+                kwargs['encoding'] = 'cp1252'
+            return real_open(file, mode, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as directory:
+            headlines = os.path.join(directory, 'headlines.txt')
+            noweb = os.path.join(directory, 'outline.nw')
+            source = os.path.join(directory, 'source.py')
+            with real_open(source, 'w', encoding='utf-8') as f:
+                f.write(
+                    '# @+leo-ver=5-thin\n'
+                    '# @+node:test.20261206000000.1: * @file source.py\n'
+                    f'print({text!r})\n'
+                    '# @-leo\n'
+                )
+            with mock.patch.object(leoImport, 'open', locale_open, create=True):
+                ic.exportHeadlines(headlines)
+                ic.outlineToWeb(noweb, 'noweb')
+                ic.removeSentinelsCommand([source])
+            stripped = [
+                os.path.join(directory, z)
+                for z in os.listdir(directory)
+                if z.startswith('source.py') and z != 'source.py'
+            ]
+            self.assertEqual(len(stripped), 1, os.listdir(directory))
+            for path in (headlines, noweb, stripped[0]):
+                with real_open(path, 'rb') as f:
+                    self.assertIn(text, f.read().decode('utf-8'), path)
 
     # @-others
 

@@ -191,25 +191,23 @@ class CPrettyPrinter:
     # @+node:ekr.20191104195610.1: *3* cpp.pretty_print_tree
     def pretty_print_tree(self, p: Position) -> None:
         c = self.c
+        u = c.undoer
         if should_kill_beautify(p):
             return
-        u, undoType = c.undoer, 'beautify-c'
-        u.beforeChangeGroup(c.p, undoType)
-        changed = False
-        for p in c.p.self_and_subtree():
-            if c.getLanguage(p) == "c":
-                bunch = u.beforeChangeNodeContents(p)
-                s = self.indent(p)
-                if p.b != s:
-                    p.b = s
-                    p.setDirty()
-                    u.afterChangeNodeContents(p, undoType, bunch)
-                    changed = True
-        # Call this only once, at end.
-        u.afterChangeGroup(c.p, undoType)
-        if not changed:
-            g.es("Command did not find any content to beautify")
-        c.bodyWantsFocus()
+        with u.change_outline('beautify-c'):
+            changed = False
+            for p in c.p.self_and_subtree():
+                if c.getLanguage(p) == "c":
+                    s = self.indent(p)
+                    if p.b != s:
+                        p.b = s
+                        p.setDirty()
+                        changed = True
+            # Call this only once, at end.
+            if not changed:
+                g.es("Command did not find any content to beautify")
+            c.redraw(c.p)
+            c.bodyWantsFocus()
 
     # @+node:ekr.20110917174948.6911: *3* cpp.indent & helpers
     @overload

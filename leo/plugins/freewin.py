@@ -16,15 +16,16 @@ is node-locked - that is, it always shows a view of its original host node
 no matter how the user navigates within or between outlines.
 
 :By: T\. B\. Passin
-:Version: 2.41
-:Date: 16 Nov 2024
+:Version: 2.42
+:Date: 6 Dec 2026
 # @+node:tom.20240811231850.1: *3* New With This Version
 New With This Version
 ======================
-Removed diagnostic startup message.
+Images in ReStructuredText nodes are rendered whether the image line starts with ".. image::", ".. figure::", or "@image", and whether or not the local image path starts with "file:///" or not.
 
 Previous Recent Changes
 ========================
+Removed diagnostic startup message.
 
 The "Rendered" view now uses the same text and background colors as the
 underlying host node's editor.
@@ -266,7 +267,6 @@ Leo themes.
 # @-<< docstring >>
 """
 
-# pylint: disable=invalid-name
 # @+<< imports >>
 # @+node:tom.20210527153415.1: ** << imports >> (freewin.py)
 from __future__ import annotations
@@ -274,6 +274,7 @@ from typing import TYPE_CHECKING, Any
 from os.path import exists, join as osp_join
 import re
 
+from PyQt6.QtWebEngineCore import QWebEngineSettings
 from leo.core import leoColorizer
 from leo.plugins import qt_text
 
@@ -313,7 +314,7 @@ except Exception as e:
     print('Freewin:', e)
 
 if not got_docutils:
-    print('Freewin: no docutils - rendered view is not available')
+    g.missing('docutils', tag='freewin.py')
 
 # @-<<import docutils>>
 
@@ -347,7 +348,6 @@ if TYPE_CHECKING:  # pragma: no cover
 # @-<< annotations >>
 # @+<< declarations >>
 # @+node:tom.20210527153422.1: ** << declarations >>
-# pylint: disable=invalid-name
 # Dimensions and placing of editor windows
 W: int = 570
 H: int = 350
@@ -372,6 +372,9 @@ NAV_VIEW: str = 'nav-view'
 RST_NO_WARNINGS: int = 5
 RST_CUSTOM_STYLESHEET_LIGHT_FILE: str = 'freewin_rst_light.css'
 RST_CUSTOM_STYLESHEET_DARK_FILE: str = 'freewin_rst_dark.css'
+RST_IMAGE_DIRECTIVE = '.. image::'
+RST_FIGURE_DIRECTIVE = '.. figure::'
+AT_IMAGE_DIRECTIVE = '@image'
 
 FullWidthSelection = 0x06000
 
@@ -678,8 +681,7 @@ class ZEditorWin(QtWidgets.QMainWindow):
     # @+others
     # @+node:tom.20210527185804.1: *3* ctor
     def __init__(self, c: Cmdr, title: str = 'Z-editor') -> None:
-        # pylint: disable=too-many-locals
-        # pylint: disable = too-many-statements
+
         global TAB2SPACES
         super().__init__()
 
@@ -696,7 +698,15 @@ class ZEditorWin(QtWidgets.QMainWindow):
 
         browser = self.browser = QWebEngineView()
         settings = browser.settings()
-        settings.localContentCanAccessRemoteUrls = True
+        settings.setAttribute(
+            QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls,
+            True,
+        )
+        settings.setAttribute(
+            QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls,
+            True,
+        )
+
         self.render_pane_type = BROWSER_VIEW
 
         self.editor = QTextEdit()
@@ -862,8 +872,8 @@ class ZEditorWin(QtWidgets.QMainWindow):
     def reloadSettings(self):
         c = self.c
         c.registerReloadSettings(self)
-        self.render_pane_type = c.config.getString('fw-render-pane') or ''  # type: ignore [attr-defined]
-        self.copy_html = c.config.getBool('fw-copy-html', default=False)  # type: ignore [attr-defined]
+        self.render_pane_type = c.config.getString('fw-render-pane') or ''
+        self.copy_html = c.config.getBool('fw-copy-html', default=False)
 
     # @+node:tom.20240811185426.1: *3* fw.calcHiliteColor
     # @@language python
@@ -916,7 +926,7 @@ class ZEditorWin(QtWidgets.QMainWindow):
         # https://doc.qt.io/qt-5/qtwidgets-widgets-codeeditor-example.html
 
         selection = self.editor.ExtraSelection()
-        selection.format.setBackground(hl_color)  # type:ignore
+        selection.format.setBackground(hl_color)
         selection.format.setProperty(FullWidthSelection, True)
         selection.cursor = curs
         selection.cursor.clearSelection()
@@ -1002,7 +1012,7 @@ class ZEditorWin(QtWidgets.QMainWindow):
         self.deleteLater()
 
     # @+node:tom.20210619000302.1: *3* keyPressEvent
-    def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:  # pylint:disable=method-hidden
+    def keyPressEvent(self, event: QtGui.QKeyEvent) -> None:
         """Take action on keypresses.
 
         A method of this name receives keystrokes for most or all
@@ -1064,6 +1074,19 @@ class ZEditorWin(QtWidgets.QMainWindow):
             if non_blank and text[0] == '<':
                 html = text
             else:
+                if (
+                    RST_IMAGE_DIRECTIVE in text
+                    or AT_IMAGE_DIRECTIVE in text
+                    or RST_FIGURE_DIRECTIVE in text
+                ):
+                    lines = text.split('\n')
+                    lines1 = []
+                    for line in lines:
+                        if line.startswith(AT_IMAGE_DIRECTIVE):
+                            line = line.replace(AT_IMAGE_DIRECTIVE, RST_IMAGE_DIRECTIVE)
+                        line = line.replace('file:///', '')
+                        lines1.append(line)
+                    text = '\n'.join(lines1)
                 html = self.render_rst(text)
 
             path = self.c.getPath(self.c.p)

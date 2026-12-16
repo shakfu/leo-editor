@@ -2,8 +2,7 @@
 # @+node:ekr.20210905151702.1: * @file ../unittests/core/test_leoColorizer.py
 """Tests of leoColorizer.py"""
 
-# pylint: disable=line-too-long
-
+from __future__ import annotations
 from typing import Any
 from leo.core import leoGlobals as g
 from leo.core import leoColorizer
@@ -11,7 +10,11 @@ from leo.core.leoColorizer import JEditColorizer
 from leo.core.leoQt import Qt, QtGui, UnderlineStyle
 from leo.core.leoTest2 import create_app, LeoUnitTest
 
-assert g
+# Run pygments tests only if pygments has been installed.
+try:
+    import pygments
+except ImportError:
+    pygments = None
 
 
 # @+others
@@ -43,6 +46,8 @@ class TestColorizer(LeoUnitTest):
             x.mainLoop(n, s, 0, len(s))
 
         # Test 2: test the pygments colorizer.
+        if not pygments:
+            return
         x = leoColorizer.PygmentsColorizer(c, None)
         x.language = language_name
         x.enabled = True

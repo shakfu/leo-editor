@@ -10,8 +10,7 @@ import re
 from typing import cast, Any, TYPE_CHECKING
 
 from leo.core import leoGlobals as g
-from leo.commands.baseCommands import BaseEditCommandsClass
-from leo.plugins.qt_text import QTextMixin
+from leo.plugins.qt_text import QTextMixin  # For cast.
 
 if TYPE_CHECKING:  # pragma: no cover
     from leo.core.leoCommands import Commands as Cmdr
@@ -97,7 +96,7 @@ def delete_trace_statements(event: LeoKeyEvent | None = None) -> None:
     **Warning**: Use this command at your own risk.
 
     It can cause "if" and "else" clauses to become empty, resulting in
-    syntax errors. Having said that, pyflakes & pylint will usually catch
+    syntax errors. Having said that, Leo's checker tools will usually catch
     the problems.
     """
     c = event.get('c') if event else None
@@ -120,29 +119,20 @@ def delete_trace_statements(event: LeoKeyEvent | None = None) -> None:
 
 
 # @+node:ekr.20180210160930.1: *3* @g.command('mark-node-and-parents')
-@g.command('mark-node-and-parents')  # Was mark-first-parents.
+@g.command('mark-node-and-parents')
 def mark_node_and_parents(event: LeoKeyEvent | None = None) -> list[Position]:
     """Mark the node and all its parents."""
     changed: list[Position] = []
-    tag = 'mark-node-and-parents'
     c = event.get('c') if event else None
     if not c:
         return changed
     c.endEditing()
     u = c.undoer
-    for parent in c.p.self_and_parents():
-        if not parent.isMarked():
-            if not changed:
-                u.beforeChangeGroup(c.p, command=tag)
-            bunch = u.beforeMark(parent, command='mark')
-            parent.setMarked()
-            parent.setDirty()
-            u.afterMark(parent, command='mark', bunch=bunch)
-            changed.append(parent.copy())
+    changed = [z for z in c.p.self_and_parents() if not z.isMarked()]
     if changed:
-        u.afterChangeGroup(c.p, undoType=tag)
-        c.setChanged()
-        c.redraw()
+        with u.change_outline('mark-node-and-parents'):
+            for z in changed:
+                z.setMarked()
     return changed
 
 
@@ -155,7 +145,6 @@ def promote_section_definition(event: LeoKeyEvent | None = None) -> None:
     Replace a section reference in an ancestor by c.p.b and delete c.p.
     """
     c = event.get('c') if event else None
-    tag = 'promote-section-definition'
     if not c:
         return
     c.endEditing()
@@ -170,32 +159,17 @@ def promote_section_definition(event: LeoKeyEvent | None = None) -> None:
     else:
         g.es_print('Reference not found:', ref_s)
         return
-
-    # Start the undo group.
     ref_p = parent
-    u.beforeChangeGroup(c.p, command=tag)
-
-    # Change ref_p.b.
-    bunch1 = u.beforeChangeBody(ref_p)
     new_ref_lines = []
     for line in g.splitLines(ref_p.b):
         if line.strip() == ref_s:
             new_ref_lines.extend(g.splitLines(c.p.b))
         else:
             new_ref_lines.append(line)
-    ref_p.b = ''.join(new_ref_lines)
-    u.afterChangeBody(ref_p, command='change-body', bunch=bunch1)
-
-    # Delete and select ref_p.
-    bunch2 = u.beforeDeleteNode(c.p)
-    c.p.doDelete(ref_p)
-    u.afterDeleteNode(ref_p, command='delete-node', bunch=bunch2)
-    c.selectPosition(ref_p)
-
-    # Finish the group.
-    u.afterChangeGroup(c.p, undoType=tag)
-    c.setChanged()
-    c.redraw(ref_p)
+    with u.change_outline('promote-section-definition'):
+        ref_p.v.b = ''.join(new_ref_lines)
+        c.p.doDelete(ref_p)
+        c.p = ref_p
 
 
 # @+node:ekr.20220515193048.1: *3* @g.command('merge-node-with-next-node')
@@ -207,27 +181,17 @@ def merge_node_with_next_node(event: LeoKeyEvent | None = None) -> None:
     c = event.get('c') if event else None
     if not c:
         return
-    command, p, u, w = 'merge-node-with-next-node', c.p, c.undoer, c.frame.body.wrapper
+    p, u, w = c.p, c.undoer, c.frame.body.wrapper
     if not p or not p.b.strip() or p.hasChildren():
         return
     next = p.next()
     if not next:
         return
-    # Outer undo.
-    u.beforeChangeGroup(p, command)
-    # Inner undo 1: change next.b.
-    bunch1 = u.beforeChangeBody(next)
-    next.b = p.b.rstrip() + '\n\n' + next.b
-    w.setAllText(next.b)
-    u.afterChangeBody(next, command, bunch1)
-    # Inner undo 2: delete p.
-    bunch2 = u.beforeDeleteNode(p)
-    p.doDelete(next)  # This adjusts next._childIndex.
-    c.selectPosition(next)
-    u.afterDeleteNode(next, command, bunch2)
-    # End outer undo:
-    u.afterChangeGroup(next, command)
-    c.redraw(next)
+    with u.change_outline('merge-node-with-next-node'):
+        next.v.b = p.v.b.rstrip() + '\n\n' + next.v.b
+        w.setAllText(next.b)
+        p.doDelete(next)  # This adjusts next._childIndex.
+        c.p = next
 
 
 # @+node:ekr.20220515193124.1: *3* @g.command('merge-node-with-prev-node')
@@ -239,27 +203,17 @@ def merge_node_with_prev_node(event: LeoKeyEvent | None = None) -> None:
     c = event.get('c') if event else None
     if not c:
         return
-    command, p, u, w = 'merge-node-with-prev-node', c.p, c.undoer, c.frame.body.wrapper
+    p, u, w = c.p, c.undoer, c.frame.body.wrapper
     if not p or not p.b.strip() or p.hasChildren():
         return
     prev = p.back()
     if not prev:
         return
-    # Outer undo.
-    u.beforeChangeGroup(p, command)
-    # Inner undo 1: change prev.b.
-    bunch1 = u.beforeChangeBody(prev)
-    prev.b = prev.b.rstrip() + '\n\n' + p.b
-    w.setAllText(prev.b)
-    u.afterChangeBody(prev, command, bunch1)
-    # Inner undo 2: delete p, select prev.
-    bunch2 = u.beforeDeleteNode(p)
-    p.doDelete()  # No need to adjust prev._childIndex.
-    c.selectPosition(prev)
-    u.afterDeleteNode(prev, command, bunch2)
-    # End outer undo.
-    u.afterChangeGroup(prev, command)
-    c.redraw(prev)
+    with u.change_outline('merge-node-with-prev-node'):
+        prev.v.b = prev.v.b.rstrip() + '\n\n' + p.v.b
+        w.setAllText(prev.b)
+        p.doDelete()  # No need to adjust prev._childIndex.
+        c.p = prev
 
 
 # @+node:ekr.20190926103245.1: *3* @g.command('next-or-end-of-line')
@@ -303,13 +257,13 @@ def previousOrBeginningOfLineExtendSelection(event: LeoKeyEvent | None = None) -
 def promoteBodies(event: LeoKeyEvent | None = None) -> None:
     """Copy the body text of all descendants to the parent's body text."""
     c = event.get('c') if event else None
-    if not c:
+    if not c:  # pragma: no cover
         return
     p = c.p
-    bunch = c.undoer.beforeChangeNodeContents(p)
+    u = c.undoer
     result = [child.b.rstrip() + '\n\n' for child in p.subtree()]
-    p.b = ''.join(result).rstrip() + '\n\n'
-    c.undoer.afterChangeNodeContents(p, 'promote-bodies', bunch)
+    with u.change_node(p, 'promote-bodies'):
+        p.b = ''.join(result).rstrip() + '\n\n'
 
 
 # @+node:ekr.20190323085410.1: *3* @g.command('promote-headlines')
@@ -317,13 +271,14 @@ def promoteBodies(event: LeoKeyEvent | None = None) -> None:
 def promoteHeadlines(event: LeoKeyEvent | None = None) -> None:
     """Copy the headlines of all descendants to the parent's body text."""
     c = event.get('c') if event else None
-    if not c:
+    if not c:  # pragma: no cover
         return
     p = c.p
-    b = c.undoer.beforeChangeNodeContents(p)
-    if result := '\n'.join([p.h.rstrip() for p in p.subtree()]):
-        p.b = p.b.lstrip() + '\n' + result
-        c.undoer.afterChangeNodeContents(p, 'promote-headlines', b)
+    u = c.undoer
+    result = '\n'.join([p.h.rstrip() for p in p.subtree()])
+    if result:
+        with u.change_node(p, 'promote-headlines'):
+            p.b = p.b.lstrip() + '\n' + result
 
 
 # @+node:ekr.20180504180647.1: *3* @g.command('select-next-trace-statement')
@@ -407,37 +362,26 @@ def show_clones(event: LeoKeyEvent | None = None) -> None:
 def unmark_node_and_parents(event: LeoKeyEvent | None = None) -> list[Position]:
     """Unmark the node and all its parents."""
     changed: list[Position] = []
-    tag = 'unmark-node-and-parents'
     c = event.get('c') if event else None
     if not c:
         return changed
     u = c.undoer
-    for parent in c.p.self_and_parents():
-        if parent.isMarked():
-            if not changed:
-                u.beforeChangeGroup(c.p, command=tag)
-            bunch = u.beforeMark(parent, command='unmark')
-            parent.clearMarked()
-            parent.setDirty()
-            u.afterMark(parent, command='unmark', bunch=bunch)
-            changed.append(parent.copy())
+    changed = [z for z in c.p.self_and_parents() if z.isMarked()]
     if changed:
-        u.afterChangeGroup(c.p, undoType=tag)
-        c.setChanged()
-        c.redraw()
+        with u.change_outline('unmark-node-and-parents'):
+            for z in changed:
+                z.clearMarked()
     return changed
 
 
 # @+node:ekr.20160514100029.1: ** class EditCommandsClass
-class EditCommandsClass(BaseEditCommandsClass):
+class EditCommandsClass:
     """Editing commands with little or no state."""
 
-    # pylint: disable=eval-used
     # @+others
     # @+node:ekr.20150514063305.116: *3* ec.__init__
     def __init__(self, c: Cmdr) -> None:
         """Ctor for EditCommandsClass class."""
-        # pylint: disable=super-init-not-called
         self.c = c
         self.ccolumn = 0  # For comment column functions.
         self.cursorStack: list[tuple] = []  # Values are tuples, (i, j, ins)
@@ -499,21 +443,23 @@ class EditCommandsClass(BaseEditCommandsClass):
         text, if there is any, or any path like text immediately preceding the
         cursor.
         """
-        c, u = self.c, self.c.undoer
+        c = self.c
+        u = c.undoer
         w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
 
         def callback(arg: str, w: QTextMixin = w) -> None:
-            i = w.getSelectionRange()[0]
-            p = c.p
-            w.deleteTextSelection()
-            w.insert(i, arg)
-            newText = w.getAllText()
-            if g.app.gui.widget_name(w) == 'body' and p.b != newText:
-                bunch = u.beforeChangeBody(p)
-                p.v.b = newText  # p.b would cause a redraw.
-                u.afterChangeBody(p, 'insert-file-name', bunch)
+            if g.app.gui.widget_name(w) == 'body':
+                with u.change_node(c.p, 'insert-file-name'):
+                    i = w.getSelectionRange()[0]
+                    w.deleteTextSelection()
+                    w.insert(i, arg)
+                    c.p.v.b = w.getAllText()
+            else:
+                i = w.getSelectionRange()[0]
+                w.deleteTextSelection()
+                w.insert(i, arg)
 
         # see if the widget already contains the start of a path
 
@@ -540,64 +486,49 @@ class EditCommandsClass(BaseEditCommandsClass):
     def insertHeadlineTime(self, event: LeoKeyEvent | None = None) -> None:
         """Insert a date/time stamp in the headline of the selected node."""
         frame = self
-        c, p = frame.c, self.c.p
+        c = frame.c
+        p = c.p
+        u = c.undoer
         if g.app.batchMode:
-            c.notValidInBatchMode("Insert Headline Time")
+            c.notValidInBatchMode('insert-headline-time')
             return
         w = c.frame.tree.headline_wrapper(p)
-        if w and not g.app.inBridge:
-            # Fix bug https://bugs.launchpad.net/leo-editor/+bug/1185933
-            # insert-headline-time should insert at cursor.
-            # Note: The command must be bound to a key for this to work.
-
-            ins = w.getInsertPoint()
-            s = c.getTime(body=False)
-            w.insert(ins, s)
-        else:
-            c.endEditing()
-            time = c.getTime(body=False)
-
-            u = self.c.undoer
-            undoType = 'insert-headline-time'
-            undoData = u.beforeChangeNodeContents(p)
-
-            if s := p.h.rstrip():
-                p.h = ' '.join([s, time])
+        with u.change_outline('insert-headline-time'):
+            if w and not g.app.inBridge:
+                ins = w.getInsertPoint()
+                s = c.getTime(body=False)
+                w.insert(ins, s)
             else:
-                p.h = time
+                c.endEditing()
+                time = c.getTime(body=False)
 
-            c.setChanged()
-            p.setDirty()
-            u.afterChangeNodeContents(p, undoType, undoData)
-            # For external clients
-            if g.app.inBridge:
-                c.redraw()
-            else:
-                c.redrawAndEdit(p, selectAll=True)  # regular client
+                if s := p.h.rstrip():
+                    p.h = ' '.join([s, time])
+                else:
+                    p.h = time
+                p.setDirty()
+                if not g.app.inBridge:
+                    u.redraw_and_edit(p)
 
     # @+node:tom.20210922140250.1: *3* ec.capitalizeHeadline
     @cmd('capitalize-headline')
     def capitalizeHeadline(self, event: LeoKeyEvent | None = None) -> None:
         """Capitalize all words in the headline of the selected node."""
         frame = self
-        c, p, u = frame.c, self.c.p, self.c.undoer
+        c = frame.c
+        p = c.p
+        u = c.undoer
 
-        if g.app.batchMode:
-            c.notValidInBatchMode("Capitalize Headline")
+        if g.app.batchMode:  # pragma: no cover
+            c.notValidInBatchMode('capitalize-headline')
             return
 
         h = p.h
-        undoType = 'capitalize-headline'
-        undoData = u.beforeChangeNodeContents(p)
-
         words = [w.capitalize() for w in h.split()]
         capitalized = ' '.join(words)
         if capitalized != h:
-            p.h = capitalized
-            c.setChanged()
-            p.setDirty()
-            u.afterChangeNodeContents(p, undoType, undoData)
-            c.redraw()
+            with u.change_node(p, 'capitalize-headline'):
+                p.h = capitalized
 
     # @+node:tbrown.20151118134307.1: *3* ec.path_for_p
     def path_for_p(self, c: Cmdr, p: Position) -> str:
@@ -637,32 +568,35 @@ class EditCommandsClass(BaseEditCommandsClass):
     @cmd('tabify')
     def tabify(self, event: LeoKeyEvent | None = None) -> None:
         """Convert 4 spaces to tabs in the selected text."""
-        self.tabifyHelper(event, which='tabify')
+        self.tabifyHelper(which='tabify')
 
     @cmd('untabify')
     def untabify(self, event: LeoKeyEvent | None = None) -> None:
         """Convert tabs to 4 spaces in the selected text."""
-        self.tabifyHelper(event, which='untabify')
+        self.tabifyHelper(which='untabify')
 
-    def tabifyHelper(self, event: LeoKeyEvent | None, which: str) -> None:
+    def tabifyHelper(self, which: str) -> None:
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        self.beginCommand(w, undoType=which)
-        i, end = w.getSelectionRange()
-        txt = w.getSelectedText()
-        if which == 'tabify':
-            pattern = re.compile(r' {4,4}')  # Huh?
-            ntxt = pattern.sub('\t', txt)
-        else:
-            pattern = re.compile(r'\t')
-            ntxt = pattern.sub('    ', txt)
-        w.delete(i, end)
-        w.insert(i, ntxt)
-        n = i + len(ntxt)
-        w.setSelectionRange(n, n, insert=n)
-        self.endCommand(changed=True, setLabel=True)
+        with u.change_node(p, which):
+            i, end = w.getSelectionRange()
+            txt = w.getSelectedText()
+            if which == 'tabify':
+                pattern = re.compile(r' {4,4}')  # Exactly four blanks.
+                ntxt = pattern.sub('\t', txt)
+            else:
+                pattern = re.compile(r'\t')
+                ntxt = pattern.sub('    ', txt)
+            w.delete(i, end)
+            w.insert(i, ntxt)
+            n = i + len(ntxt)
+            w.setSelectionRange(n, n, insert=n)
+            p.v.b = w.getAllText()
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.191: *3* ec: capitalization & case
     # @+node:ekr.20150514063305.192: *4* ec.capitalizeWord & up/downCaseWord
@@ -684,16 +618,17 @@ class EditCommandsClass(BaseEditCommandsClass):
     # @+node:ekr.20150514063305.194: *4* ec.capitalizeHelper
     def capitalizeHelper(self, event: LeoKeyEvent | None, which: str, undoType: str) -> None:
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
         s = w.getAllText()
         ins = w.getInsertPoint()
         i, j = g.getWord(s, ins)
         word = s[i:j]
         if not word.strip():
-            return  # pragma: no cover (defensive)
-        self.beginCommand(w, undoType=undoType)
+            return  # pragma: no cover
         if which == 'cap':
             word2 = word.capitalize()
         elif which == 'low':
@@ -702,28 +637,29 @@ class EditCommandsClass(BaseEditCommandsClass):
             word2 = word.upper()
         else:
             g.trace(f"can not happen: which = {which}")
-        if changed := word != word2:
-            w.delete(i, j)
-            w.insert(i, word2)
-            w.setSelectionRange(ins, ins, insert=ins)
-        self.endCommand(changed=changed, setLabel=True)
+            return
+        with u.change_node(p, undoType):
+            if word != word2:
+                w.delete(i, j)
+                w.insert(i, word2)
+            p.v.b = w.getAllText()
+            w.setSelectionRange(ins, ins, insert=ins)  # Restore the old insert point.
+            c.k.resetLabel()
 
     # @+node:tom.20210922171731.1: *4* ec.capitalizeWords & selection
     @cmd('capitalize-words-or-selection')
     def capitalizeWords(self, event: LeoKeyEvent | None = None) -> None:
         """Capitalize Entire Body Or Selection."""
         frame = self
-        c, p, u = frame.c, self.c.p, self.c.undoer
+        c = frame.c
+        p = c.p
+        u = c.undoer
         w = event.w if event else c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return
         s = w.getAllText()
         if not s:
             return
-
-        undoType = 'capitalize-body-words'
-        undoData = u.beforeChangeNodeContents(p)
-
         i, j = w.getSelectionRange()
         if i == j:
             sel = ''
@@ -734,7 +670,6 @@ class EditCommandsClass(BaseEditCommandsClass):
             prefix = s[:i]
             suffix = s[j:]
 
-        # Thanks to
         # https://thispointer.com/python-capitalize-the-first-letter-of-each-word-in-a-string/
         def convert_to_uppercase(m: re.Match) -> str:
             """Convert the second group to uppercase and join both group 1 & group 2"""
@@ -743,11 +678,10 @@ class EditCommandsClass(BaseEditCommandsClass):
         capitalized = re.sub(r"(^|\s)(\S)", convert_to_uppercase, text)
 
         if capitalized != text:
-            p.b = prefix + capitalized + suffix if sel else capitalized
-            c.setChanged()
-            p.setDirty()
-            u.afterChangeNodeContents(p, undoType, undoData)
-            c.redraw()
+            with u.change_node(p, 'capitalize-body-words'):
+                p.v.b = prefix + capitalized + suffix if sel else capitalized
+                c.setChanged()
+                p.setDirty()
 
     # @+node:ekr.20150514063305.195: *3* ec: clicks and focus
     # @+node:ekr.20150514063305.196: *4* ec.activate-x-menu & activateMenu
@@ -794,7 +728,8 @@ class EditCommandsClass(BaseEditCommandsClass):
     @cmd('focus-to-body')
     def focusToBody(self, event: LeoKeyEvent | None = None) -> None:  # pragma: no cover
         """Put the keyboard focus in Leo's body pane."""
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         c.bodyWantsFocus()
         if k:
             k.setDefaultInputState()
@@ -875,21 +810,24 @@ class EditCommandsClass(BaseEditCommandsClass):
         comment column.
         """
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        self.beginCommand(w, undoType='indent-to-comment-column')
-        s = w.getAllText()
-        ins = w.getInsertPoint()
-        i, j = g.getLine(s, ins)
-        line = s[i:j]
-        c1 = self.ccolumn  # 2021/07/28: already an int.
-        line2 = ' ' * c1 + line.lstrip()
-        if line2 != line:
-            w.delete(i, j)
-            w.insert(i, line2)
-        w.setInsertPoint(i + c1)
-        self.endCommand(changed=True, setLabel=True)
+        with u.change_node(p, 'indent-to-comment-column'):
+            s = w.getAllText()
+            ins = w.getInsertPoint()
+            i, j = g.getLine(s, ins)
+            line = s[i:j]
+            c1 = self.ccolumn
+            line2 = ' ' * c1 + line.lstrip()
+            if line2 != line:
+                w.delete(i, j)
+                w.insert(i, line2)
+            w.setInsertPoint(i + c1)
+            p.v.b = w.getAllText()
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.214: *3* ec: fill column and centering
     # @@language rest
@@ -916,8 +854,10 @@ class EditCommandsClass(BaseEditCommandsClass):
     def centerLine(self, event: LeoKeyEvent | None = None) -> None:
         """Centers line within current fill column"""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
         if self.fillColumn > 0:
             fillColumn = self.fillColumn
@@ -928,20 +868,23 @@ class EditCommandsClass(BaseEditCommandsClass):
         line = s[i:j].strip()
         if not line or len(line) >= fillColumn:
             return
-        self.beginCommand(w, undoType='center-line')
-        n = (fillColumn - len(line)) / 2
-        ws = ' ' * int(n)  # mypy.
-        k = g.skip_ws(s, i)
-        if k > i:
-            w.delete(i, k - i)
-        w.insert(i, ws)
-        self.endCommand(changed=True, setLabel=True)
+        with u.change_node(p, 'center-line'):
+            n = (fillColumn - len(line)) / 2
+            ws = ' ' * int(n)
+            k = g.skip_ws(s, i)
+            if k > i:
+                w.delete(i, k - i)
+            w.insert(i, ws)
+            p.v.b = w.getAllText()
+            w.setInsertPoint(i)
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.216: *4* ec.setFillColumn
     @cmd('set-fill-column')
     def setFillColumn(self, event: LeoKeyEvent | None = None) -> None:
         """Set the fill column used by the center-line and center-region commands."""
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         self.w = event.w if event else c.frame.body.wrapper
         if not g.isTextWrapper(self.w):
             return
@@ -949,7 +892,9 @@ class EditCommandsClass(BaseEditCommandsClass):
         k.get1Arg(event, handler=self.setFillColumn1)
 
     def setFillColumn1(self, event: LeoKeyEvent | None = None) -> None:
-        c, k, w = self.c, self.c.k, self.w
+        c = self.c
+        k = c.k
+        w = self.w
         k.clearState()
         try:
             # Bug fix: 2011/05/23: set the fillColumn ivar!
@@ -964,8 +909,10 @@ class EditCommandsClass(BaseEditCommandsClass):
     def centerRegion(self, event: LeoKeyEvent | None = None) -> None:
         """Centers the selected text within the fill column"""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
         s = w.getAllText()
         sel_1, sel_2 = w.getSelectionRange()
@@ -975,24 +922,25 @@ class EditCommandsClass(BaseEditCommandsClass):
             fillColumn = self.fillColumn
         else:
             fillColumn = c.getPageWidth(c.p)
-        self.beginCommand(w, undoType='center-region')
-        inserted = 0
-        while ind < end:
-            s = w.getAllText()
-            i, j = g.getLine(s, ind)
-            line = s[i:j].strip()
-            if len(line) >= fillColumn:
-                ind = j
-            else:
-                n = int((fillColumn - len(line)) / 2)
-                inserted += n
-                k = g.skip_ws(s, i)
-                if k > i:
-                    w.delete(i, k - i)
-                w.insert(i, ' ' * n)
-                ind = j + n - (k - i)
-        w.setSelectionRange(sel_1, sel_2 + inserted)
-        self.endCommand(changed=True, setLabel=True)
+        with u.change_node(p, 'center-region'):
+            inserted = 0
+            while ind < end:
+                s = w.getAllText()
+                i, j = g.getLine(s, ind)
+                line = s[i:j].strip()
+                if len(line) >= fillColumn:
+                    ind = j
+                else:
+                    n = int((fillColumn - len(line)) / 2)
+                    inserted += n
+                    k = g.skip_ws(s, i)
+                    if k > i:
+                        w.delete(i, k - i)
+                    w.insert(i, ' ' * n)
+                    ind = j + n - (k - i)
+            w.setSelectionRange(sel_1, sel_2 + inserted)
+            p.v.b = w.getAllText()
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.218: *4* ec.setFillPrefix
     @cmd('set-fill-prefix')
@@ -1031,7 +979,8 @@ class EditCommandsClass(BaseEditCommandsClass):
     # @+node:ekr.20150514063305.222: *5* ec.findCharacterHelper
     def findCharacterHelper(self, event: LeoKeyEvent | None, backward: bool, extend: bool) -> None:
         """Put the cursor at the next occurrence of a character on a line."""
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         self.w = event.w if event else c.frame.body.wrapper
         if not g.isTextWrapper(self.w):
             return
@@ -1082,7 +1031,8 @@ class EditCommandsClass(BaseEditCommandsClass):
 
     # @+node:ekr.20150514063305.224: *5* ec.findWordHelper
     def findWordHelper(self, event: LeoKeyEvent | None, oneLine: bool) -> None:
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         self.w = event.w if event else c.frame.body.wrapper
         if self.w:
             self.oneLineFlag = oneLine
@@ -1090,7 +1040,8 @@ class EditCommandsClass(BaseEditCommandsClass):
             k.get1Arg(event, handler=self.findWord1, oneCharacter=True)
 
     def findWord1(self, event: LeoKeyEvent | None = None) -> None:
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         ch = k.arg
         if ch:
             w = self.w
@@ -1130,14 +1081,16 @@ class EditCommandsClass(BaseEditCommandsClass):
     @cmd('goto-char')
     def gotoCharacter(self, event: LeoKeyEvent | None = None) -> None:
         """Put the cursor at the n'th character of the buffer."""
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         self.w = event.w if event else c.frame.body.wrapper
         if self.w:
             k.setLabelBlue("Goto n'th character: ")
             k.get1Arg(event, handler=self.gotoCharacter1)
 
     def gotoCharacter1(self, event: LeoKeyEvent | None = None) -> None:
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         n_str = k.arg
         w = self.w
         ok = False
@@ -1167,14 +1120,16 @@ class EditCommandsClass(BaseEditCommandsClass):
         """
         # Improved docstring for #253: Goto Global line (Alt-G) is inconsistent.
         # https://github.com/leo-editor/leo-editor/issues/253
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         self.w = event.w if event else c.frame.body.wrapper
         if self.w:
             k.setLabelBlue('Goto global line: ')
             k.get1Arg(event, handler=self.gotoGlobalLine1)
 
     def gotoGlobalLine1(self, event: LeoKeyEvent | None = None) -> None:
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         n = k.arg
         k.resetLabel()
         k.clearState()
@@ -1186,14 +1141,16 @@ class EditCommandsClass(BaseEditCommandsClass):
     @cmd('goto-line')
     def gotoLine(self, event: LeoKeyEvent | None = None) -> None:
         """Put the cursor at the n'th line of the buffer."""
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         self.w = event.w if event else c.frame.body.wrapper
         if self.w:
             k.setLabelBlue('Goto line: ')
             k.get1Arg(event, handler=self.gotoLine1)
 
     def gotoLine1(self, event: LeoKeyEvent | None = None) -> None:
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         n_str, w = k.arg, self.w
         if n_str.isdigit():
             n = int(n_str)
@@ -1218,15 +1175,12 @@ class EditCommandsClass(BaseEditCommandsClass):
 
         Use the *first* clone's position for all clones.
         """
-        c, command = self.c, 'add-all-headline-numbers'
+        c = self.c
         u = c.undoer
-        data = u.beforeChangeMultiHeadline(c.p)
-        for p in c.all_unique_positions():
-            self.hn_delete(p)
-            self.hn_add(p)
-        c.setChanged()
-        u.afterChangeMultiHeadline(command, data)
-        c.redraw()
+        with u.change_outline('add-all-headline-numbers'):
+            for p in c.all_unique_positions():
+                self.hn_delete(p)
+                self.hn_add(p)
 
     # @+node:ekr.20230328013256.1: *5* hn_add
     def hn_add(self, p: Position) -> None:
@@ -1265,17 +1219,14 @@ class EditCommandsClass(BaseEditCommandsClass):
 
         Use the *last* clone's position for all clones.
         """
-        c, command = self.c, 'add-subtree-headline-numbers'
+        c = self.c
         u = c.undoer
         root = c.p
-        data = u.beforeChangeMultiHeadline(root)
-        for p in c.p.subtree():
-            self.hn_delete(p)
-            self.hn_add_relative(p, root)
-        c.setChanged()
-        u.afterChangeMultiHeadline(command, data)
-        root.expand()
-        c.redraw()
+        with u.change_outline('add-subtree-headline-numbers'):
+            for p in c.p.subtree():
+                self.hn_delete(p)
+                self.hn_add_relative(p, root)
+            root.expand()
 
     # @+node:ekr.20230329031045.1: *5* hn_add_relative
     def hn_add_relative(self, p: Position, root: Position) -> None:
@@ -1299,14 +1250,11 @@ class EditCommandsClass(BaseEditCommandsClass):
     @cmd('delete-all-headline-numbers')
     def hn_delete_all(self, event: LeoKeyEvent | None = None) -> None:
         """Delete all headline numbers in the entire outline."""
-        c, command = self.c, 'delete-all-headline-numbers'
+        c = self.c
         u = c.undoer
-        data = u.beforeChangeMultiHeadline(c.p)
-        for p in c.all_unique_positions():
-            self.hn_delete(p)
-        c.setChanged()
-        u.afterChangeMultiHeadline(command, data)
-        c.redraw()
+        with u.change_outline('delete-all-headline-numbers'):
+            for p in c.all_unique_positions():
+                self.hn_delete(p)
 
     # @+node:ekr.20230328015118.1: *4* hn-delete-subtree
     @cmd('hn-delete-subtree')
@@ -1314,14 +1262,11 @@ class EditCommandsClass(BaseEditCommandsClass):
     @cmd('delete-subtree-headline-numbers')
     def hn_delete_tree(self, event: LeoKeyEvent | None = None) -> None:
         """Delete all headline numbers in c.p's subtree."""
-        c, command = self.c, 'delete-subtree-headline-numbers'
+        c = self.c
         u = c.undoer
-        data = u.beforeChangeMultiHeadline(c.p)
-        for p in c.p.subtree():
-            self.hn_delete(p)
-        c.setChanged()
-        u.afterChangeMultiHeadline(command, data)
-        c.redraw()
+        with u.change_outline('delete-subtree-headline-numbers'):
+            for p in c.p.subtree():
+                self.hn_delete(p)
 
     # @+node:ekr.20230328014223.1: *4* hn_delete
     # Match exactly one trailing blank.
@@ -1354,7 +1299,8 @@ class EditCommandsClass(BaseEditCommandsClass):
     @cmd('delete-first-icon')
     def deleteFirstIcon(self, event: LeoKeyEvent | None = None) -> None:
         """Delete the first icon in the selected node's icon list."""
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         if aList := self.getIconList(c.p.v):
             self.setIconList(p, aList[1:])
             p.setDirty()
@@ -1364,7 +1310,8 @@ class EditCommandsClass(BaseEditCommandsClass):
     @cmd('delete-last-icon')
     def deleteLastIcon(self, event: LeoKeyEvent | None = None) -> None:
         """Delete the first icon in the selected node's icon list."""
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         if aList := self.getIconList(p.v):
             self.setIconList(c.p, aList[:-1])
             p.setDirty()
@@ -1386,7 +1333,8 @@ class EditCommandsClass(BaseEditCommandsClass):
     @cmd('insert-icon')
     def insertIcon(self, event: LeoKeyEvent | None = None) -> None:
         """Prompt for an icon, and insert it into the node's icon list."""
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         iconDir = g.finalize_join(g.app.loadDir, "..", "Icons")
         paths = g.app.gui.runOpenFilesDialog(
             c,
@@ -1416,7 +1364,8 @@ class EditCommandsClass(BaseEditCommandsClass):
     # @+node:ekr.20150514063305.237: *6* ec.deleteIconByName (not used)
     def deleteIconByName(self, t: object, name: str, relPath: str) -> None:  # t not used.
         """for use by the right-click remove icon callback"""
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         aList = self.getIconList(p.v)
         if not aList:
             return
@@ -1510,8 +1459,10 @@ class EditCommandsClass(BaseEditCommandsClass):
     def deleteIndentation(self, event: LeoKeyEvent | None = None) -> None:
         """Delete indentation in the presently line."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
         s = w.getAllText()
         ins = w.getInsertPoint()
@@ -1519,12 +1470,13 @@ class EditCommandsClass(BaseEditCommandsClass):
         line = s[i:j]
         line2 = s[i:j].lstrip()
         if delta := len(line) - len(line2):
-            self.beginCommand(w, undoType='delete-indentation')
-            w.delete(i, j)
-            w.insert(i, line2)
-            ins -= delta
-            w.setSelectionRange(ins, ins, insert=ins)
-            self.endCommand(changed=True, setLabel=True)
+            with u.change_node(p, 'delete-indentation'):
+                w.delete(i, j)
+                w.insert(i, line2)
+                ins -= delta
+                p.v.b = w.getAllText()
+                w.setSelectionRange(ins, ins, insert=ins)
+                c.k.resetLabel()
 
     # @+node:ekr.20150514063305.244: *4* ec.indentRelative
     @cmd('indent-relative')
@@ -1541,9 +1493,10 @@ class EditCommandsClass(BaseEditCommandsClass):
         indentation point then applicable is used. If no indentation point is
         applicable even then whitespace equivalent to a single tab is inserted.
         """
-        c, p, u = self.c, self.c.p, self.c.undoer
-        undoType = 'indent-relative'
-        w = event.w if event else c.frame.body.wrapper
+        c = self.c
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return
         s = w.getAllText()
@@ -1557,9 +1510,7 @@ class EditCommandsClass(BaseEditCommandsClass):
             line = s[i:j]
             if line.strip():
                 break
-        self.beginCommand(w, undoType=undoType)
-        try:
-            bunch = u.beforeChangeBody(p)
+        with u.change_outline('indent-relative'):
             k = g.skip_ws(s, i)
             ws = s[i:k]
             i2, j2 = g.getLine(s, ins)
@@ -1569,9 +1520,6 @@ class EditCommandsClass(BaseEditCommandsClass):
             w.insert(i2, line)
             w.setInsertPoint(i2 + len(ws))
             p.v.b = w.getAllText()
-            u.afterChangeBody(p, undoType, bunch)
-        finally:
-            self.endCommand(changed=True, setLabel=True)
 
     # @+node:ekr.20150514063305.245: *3* ec: info
     # @+node:ekr.20210311154956.1: *4* ec.copyGnx
@@ -1596,7 +1544,8 @@ class EditCommandsClass(BaseEditCommandsClass):
     @cmd('line-number')
     def lineNumber(self, event: LeoKeyEvent | None = None) -> None:
         """Print the character, line number, column number and total number of characters."""
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         w = event.w if event else c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return
@@ -1627,7 +1576,8 @@ class EditCommandsClass(BaseEditCommandsClass):
     @cmd('what-line')
     def whatLine(self, event: LeoKeyEvent | None = None) -> None:
         """Print the line number of the line containing the cursor."""
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         w = event.w if event else c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return
@@ -1663,101 +1613,99 @@ class EditCommandsClass(BaseEditCommandsClass):
     # @+node:ekr.20150514063305.252: *5* ec.addRemoveHelper
     def addRemoveHelper(self, event: LeoKeyEvent | None, ch: str, add: bool, undoType: str) -> None:
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        if w.hasSelection():
-            s = w.getSelectedText()
-        else:
-            s = w.getAllText()
-        if not s:
+        s = w.getSelectedText() if w.hasSelection() else w.getAllText()
+        if not s:  # pragma: no cover
             return
         # Insert or delete spaces instead of tabs when negative tab width is in effect.
         width = c.getTabWidth(c.p)
         if ch == '\t' and width < 0:
             ch = ' ' * abs(width)
-        self.beginCommand(w, undoType=undoType)
         lines = g.splitLines(s)
         if add:
             result_list = [ch + line for line in lines]
         else:
             result_list = [line[len(ch) :] if line.startswith(ch) else line for line in lines]
         result = ''.join(result_list)
-        if w.hasSelection():
-            i, j = w.getSelectionRange()
-            w.delete(i, j)
-            w.insert(i, result)
-            w.setSelectionRange(i, i + len(result))
-        else:
-            w.setAllText(result)
-            w.setSelectionRange(0, len(s))
-        self.endCommand(changed=True, setLabel=True)
+        with u.change_node(p, undoType):
+            if w.hasSelection():
+                i, j = w.getSelectionRange()
+                w.delete(i, j)
+                w.insert(i, result)
+                p.v.b = w.getAllText()
+                w.setSelectionRange(i, i + len(result))
+            else:
+                w.setAllText(result)
+                p.v.b = w.getAllText()
+                w.setSelectionRange(0, len(s))
 
     # @+node:ekr.20150514063305.253: *4* ec.backwardDeleteCharacter
     @cmd('backward-delete-char')
     def backwardDeleteCharacter(self, event: LeoKeyEvent | None = None) -> None:
         """Delete the character to the left of the cursor."""
         c = self.c
+        p = c.p
+        u = c.undoer
+        # This method *must* work everywhere.
         w = event.w if event else c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return
         wname = c.widget_name(w)
         ins = w.getInsertPoint()
-        i, j = w.getSelectionRange()
+        i, j = oldSel = w.getSelectionRange()
         if wname.startswith('body'):
-            self.beginCommand(w, undoType='Typing')
-            changed = True
-            try:
-                tab_width = c.getTabWidth(c.p)
-                if i != j:
-                    w.delete(i, j)
-                    w.setSelectionRange(i, i, insert=i)
-                elif i == 0:
-                    changed = False
-                elif tab_width > 0:
-                    w.delete(ins - 1)
-                    w.setSelectionRange(ins - 1, ins - 1, insert=ins - 1)
-                else:
-                    # @+<< backspace with negative tab_width >>
-                    # @+node:ekr.20150514063305.254: *5* << backspace with negative tab_width >>
-                    s = prev = w.getAllText()
-                    ins = w.getInsertPoint()
-                    i, j = g.getLine(s, ins)
-                    s = prev = s[i:ins]
-                    n = len(prev)
-                    abs_width = abs(tab_width)
-                    # Delete up to this many spaces.
-                    n2 = (n % abs_width) or abs_width
-                    n2 = min(n, n2)
-                    count = 0
-                    while n2 > 0:
-                        n2 -= 1
-                        ch = prev[n - count - 1]
-                        if ch != ' ':
-                            break
-                        else:
-                            count += 1
-                    # Make sure we actually delete something.
-                    i = ins - (max(1, count))
-                    w.delete(i, ins)
-                    w.setSelectionRange(i, i, insert=i)
-                    # @-<< backspace with negative tab_width >>
-            finally:
-                # Necessary to make text changes stick.
-                self.endCommand(changed=changed, setLabel=False)
-        else:
-            # No undo in this widget.
-            s = w.getAllText()
-            # Delete something if we can.
+            tab_width = c.getTabWidth(c.p)
             if i != j:
-                j = max(i, min(j, len(s)))
                 w.delete(i, j)
                 w.setSelectionRange(i, i, insert=i)
-            elif ins != 0:
-                # Do nothing at the start of the headline.
+            elif i == 0:
+                pass
+            elif tab_width > 0:
                 w.delete(ins - 1)
-                ins = ins - 1
-                w.setSelectionRange(ins, ins, insert=ins)
+                w.setSelectionRange(ins - 1, ins - 1, insert=ins - 1)
+            else:
+                # backspace with negative tab_width
+                s = prev = w.getAllText()
+                ins = w.getInsertPoint()
+                i, j = g.getLine(s, ins)
+                s = prev = s[i:ins]
+                n = len(prev)
+                abs_width = abs(tab_width)
+                # Delete up to this many spaces.
+                n2 = (n % abs_width) or abs_width
+                n2 = min(n, n2)
+                count = 0
+                while n2 > 0:
+                    n2 -= 1
+                    ch = prev[n - count - 1]
+                    if ch != ' ':
+                        break
+                    else:
+                        count += 1
+                # Make sure we actually delete something.
+                i = ins - (max(1, count))
+                w.delete(i, ins)
+                w.setSelectionRange(i, i, insert=i)
+            # PR #5050: *always* call u.type_text!
+            u.type_text(p, oldIns=i, oldSel=oldSel, oldText=p.b, w=w)
+            return
+        # No *direct* undo in this widget.
+        # Undo in headlines is handled indirectly.
+        s = w.getAllText()
+        # Delete something if we can.
+        if i != j:
+            j = max(i, min(j, len(s)))
+            w.delete(i, j)
+            w.setSelectionRange(i, i, insert=i)
+        elif ins != 0:
+            # Do nothing at the start of the headline.
+            w.delete(ins - 1)
+            ins = ins - 1
+            w.setSelectionRange(ins, ins, insert=ins)
 
     # @+node:ekr.20150514063305.255: *4* ec.cleanAllLines
     @cmd('clean-all-lines')
@@ -1768,27 +1716,23 @@ class EditCommandsClass(BaseEditCommandsClass):
         w = c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return
-        tag = 'clean-all-lines'
         roots = g.findRootsWithPredicate(c, c.p)
-        u.beforeChangeGroup(c.p, tag)
-        n = 0
-        for root in roots:
-            for p in root.self_and_subtree():
-                lines = []
-                for line in g.splitLines(p.b):
-                    if line.rstrip():
-                        lines.append(line.rstrip())
-                    if line.endswith('\n'):
-                        lines.append('\n')
-                s2 = ''.join(lines)
-                if s2 != p.b:
-                    bunch = u.beforeChangeNodeContents(p)
-                    p.b = s2
-                    p.setDirty()
-                    n += 1
-                    u.afterChangeNodeContents(p, tag, bunch)
-        u.afterChangeGroup(c.p, tag)
-        g.es(f"cleaned {n} nodes")
+        with u.change_outline('clean-all-lines'):
+            n = 0
+            for root in roots:
+                for p in root.self_and_subtree():
+                    lines = []
+                    for line in g.splitLines(p.b):
+                        if line.rstrip():
+                            lines.append(line.rstrip())
+                        if line.endswith('\n'):
+                            lines.append('\n')
+                    s2 = ''.join(lines)
+                    if s2 != p.b:
+                        p.b = s2
+                        p.setDirty()
+                        n += 1
+            g.es(f"cleaned {n} node{g.plural(n)}")
 
     # @+node:ekr.20150514063305.256: *4* ec.cleanLines
     @cmd('clean-lines')
@@ -1799,8 +1743,10 @@ class EditCommandsClass(BaseEditCommandsClass):
         Not recommended: reindent is better.
         """
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
         s = w.getAllText()
         lines = []
@@ -1811,27 +1757,31 @@ class EditCommandsClass(BaseEditCommandsClass):
                 lines.append('\n')
         result = ''.join(lines)
         if s != result:
-            self.beginCommand(w, undoType='clean-lines')
-            w.delete(0, w.getLastIndex())
-            w.insert(0, result)
-            w.setInsertPoint(0)
-            self.endCommand(changed=True, setLabel=True)
+            with u.change_node(p, 'clean-lines'):
+                w.delete(0, w.getLastIndex())
+                w.insert(0, result)
+                p.v.b = w.getAllText()
+                w.setInsertPoint(0)
+                c.k.resetLabel()
 
     # @+node:ekr.20150514063305.257: *4* ec.clearSelectedText
     @cmd('clear-selected-text')
     def clearSelectedText(self, event: LeoKeyEvent | None = None) -> None:
         """Delete the selected text."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
         i, j = w.getSelectionRange()
         if i == j:
             return
-        self.beginCommand(w, undoType='clear-selected-text')
-        w.delete(i, j)
-        w.setInsertPoint(i)
-        self.endCommand(changed=True, setLabel=True)
+        with u.change_node(p, 'clear-selected-text'):
+            w.delete(i, j)
+            p.v.b = w.getAllText()
+            w.setInsertPoint(i)
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.258: *4* ec.delete-word & backward-delete-word
     @cmd('delete-word')
@@ -1860,66 +1810,80 @@ class EditCommandsClass(BaseEditCommandsClass):
         self, event: LeoKeyEvent | None, forward: bool, smart: bool = False
     ) -> None:
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        self.beginCommand(w, undoType="delete-word")
-        if w.hasSelection():
-            from_pos, to_pos = w.getSelectionRange()
-        else:
-            from_pos = w.getInsertPoint()
-            self.moveWordHelper(event, extend=False, forward=forward, smart=smart)
-            to_pos = w.getInsertPoint()
-        # For Tk GUI, make sure to_pos > from_pos
-        if from_pos > to_pos:
-            from_pos, to_pos = to_pos, from_pos
-        w.delete(from_pos, to_pos)
-        self.endCommand(changed=True, setLabel=True)
+        with u.change_node(p, 'delete-word'):
+            if w.hasSelection():
+                from_pos, to_pos = w.getSelectionRange()
+            else:
+                from_pos = w.getInsertPoint()
+                self.moveWordHelper(event, extend=False, forward=forward, smart=smart)
+                to_pos = w.getInsertPoint()
+            if from_pos > to_pos:
+                from_pos, to_pos = to_pos, from_pos
+            w.delete(from_pos, to_pos)
+            p.v.b = w.getAllText()
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.259: *4* ec.deleteNextChar
     @cmd('delete-char')
     def deleteNextChar(self, event: LeoKeyEvent | None = None) -> None:
-        """Delete the character to the right of the cursor."""
+        """
+        Delete the character to the right of the cursor.
+
+        If there is no such character, delete the character
+        to the left of the cursor.
+        """
         c = self.c
+        p = c.p
+        u = c.undoer
+        # This method *must* work in headlines.
         w = event.w if event else c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return
+        w_text = w.getAllText()
+        w_ins = w.getInsertPoint()
+        i, j = w_sel = w.getSelectionRange()
         wname = c.widget_name(w)
         if wname.startswith('body'):
-            s = w.getAllText()
-            i, j = w.getSelectionRange()
-            self.beginCommand(w, undoType='delete-char')
-            changed = True
             if i != j:
                 w.delete(i, j)
                 w.setInsertPoint(i)
-            elif j < len(s):
+            elif j < len(w_text):
                 w.delete(i)
                 w.setInsertPoint(i)
-            else:
-                changed = False
-            self.endCommand(changed=changed, setLabel=False)
-        else:
-            # No undo in this widget.
-            s = w.getAllText()
-            i, j = w.getSelectionRange()
-            # Delete something if we can.
-            if i != j:
-                w.delete(i, j)
-                w.setInsertPoint(i)
-            elif j < len(s):
-                w.delete(i)
-                w.setInsertPoint(i)
+            elif i - 1 >= 0:  # PR #5044
+                w.delete(i - 1)
+                w.setInsertPoint(i - 1)
+            p.v.b = w.getAllText()
+            c.k.resetLabel()
+            u.type_text(p, oldIns=w_ins, oldSel=w_sel, oldText=w_text, w=w)
+            return
+        # No *direct* undo in this widget.
+        # Undo in headlines is handled indirectly.
+        if i != j:
+            w.delete(i, j)
+            w.setInsertPoint(i)
+        elif j < len(w_text):
+            w.delete(i)
+            w.setInsertPoint(i)
+        elif i - 1 >= 0:  # PR #5044
+            w.delete(i - 1)
+            w.setInsertPoint(i - 1)
 
     # @+node:ekr.20150514063305.260: *4* ec.deleteSpaces
     @cmd('delete-spaces')
     def deleteSpaces(self, event: LeoKeyEvent | None = None, insertspace: bool = False) -> None:
         """Delete all whitespace surrounding the cursor."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        undoType = 'insert-space' if insertspace else 'delete-spaces'
         s = w.getAllText()
         ins = w.getInsertPoint()
         i, j = g.getLine(s, ins)
@@ -1931,32 +1895,35 @@ class EditCommandsClass(BaseEditCommandsClass):
         while w2 <= j and s[w2].isspace():
             w2 += 1
         if s[w1:w2]:  # spaces.
-            self.beginCommand(w, undoType=undoType)
-            if insertspace:
-                s = s[:w1] + ' ' + s[w2:]
-            else:
-                s = s[:w1] + s[w2:]
-            w.setAllText(s)
-            w.setInsertPoint(w1)
-            self.endCommand(changed=True, setLabel=True)
+            with u.change_node(p, 'insert-space'):
+                if insertspace:
+                    s = s[:w1] + ' ' + s[w2:]
+                else:
+                    s = s[:w1] + s[w2:]
+                p.v.b = s
+                w.setAllText(s)
+                w.setInsertPoint(w1)
 
     # @+node:ekr.20150514063305.261: *4* ec.insertHardTab
     @cmd('insert-hard-tab')
     def insertHardTab(self, event: LeoKeyEvent | None = None) -> None:
-        """Insert one hard tab."""
+        """Insert one hard tab in the body pane."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return
-        name = c.widget_name(w)
-        if name.startswith('head'):
-            return
-        ins = w.getInsertPoint()
-        self.beginCommand(w, undoType='insert-hard-tab')
-        w.insert(ins, '\t')
-        ins += 1
-        w.setSelectionRange(ins, ins, insert=ins)
-        self.endCommand()
+        w_text = w.getAllText()
+        w_ins = w.getInsertPoint()
+        i, j = w_sel = w.getSelectionRange()
+        if i != j:
+            w.delete(i, j)
+        w.insert(i, '\t')
+        i += 1
+        w.setSelectionRange(i, i, insert=i)
+        p.v.b = w.getAllText()
+        u.type_text(p, oldIns=w_ins, oldSel=w_sel, oldText=w_text, w=w)
 
     # @+node:ekr.20150514063305.262: *4* ec.insertNewLine (insert-newline)
     @cmd('insert-newline')
@@ -1969,75 +1936,72 @@ class EditCommandsClass(BaseEditCommandsClass):
     def insertNewlineBase(self, event: LeoKeyEvent | None = None) -> None:
         """A helper that can be monkey-patched by tables.py plugin."""
         # Note: insertNewlineHelper already exists.
-        c, k = self.c, self.c.k
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
-            return
-        name = c.widget_name(w)
-        if name.startswith('head'):
+        c = self.c
+        k = c.k
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
         oldSel = w.getSelectionRange()
-        self.beginCommand(w, undoType='newline')
-        self.insertNewlineHelper(w=w, oldSel=oldSel, undoType='')
-        k.setInputState('insert')
-        k.showStateAndMode()
-        self.endCommand()
+        with u.change_node(p, 'insert-newline'):
+            self.insertNewlineHelper(w=w, oldSel=oldSel, undoType='')
+            p.v.b = w.getAllText()
+            k.setInputState('insert')
+            k.showStateAndMode()
 
-    # @+node:ekr.20150514063305.263: *4* ec.insertNewLineAndTab (newline-and-indent)
+    # @+node:ekr.20150514063305.263: *4* ec.insertNewLineAndTab
     @cmd('newline-and-indent')
     def insertNewLineAndTab(self, event: LeoKeyEvent | None = None) -> None:
         """Insert a newline and tab at the cursor."""
-        trace = 'keys' in g.app.debug
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         p = c.p
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        name = c.widget_name(w)
-        if name.startswith('head'):
-            return
-        if trace:
-            g.trace('(newline-and-indent)')
-        self.beginCommand(w, undoType='insert-newline-and-indent')
         oldSel = w.getSelectionRange()
-        self.insertNewlineHelper(w=w, oldSel=oldSel, undoType='')
-        self.updateTab(event, p, w, smartTab=False)
-        k.setInputState('insert')
-        k.showStateAndMode()
-        self.endCommand(changed=True, setLabel=False)
+        with u.change_node(p, 'insert-newline-and-indent'):
+            self.insertNewlineHelper(w=w, oldSel=oldSel, undoType='')
+            self.updateTab(event, p, w, smartTab=False)
+            p.v.b = w.getAllText()
+            k.setInputState('insert')
+            k.showStateAndMode()
 
     # @+node:ekr.20150514063305.264: *4* ec.insertParentheses
     @cmd('insert-parentheses')
     def insertParentheses(self, event: LeoKeyEvent | None = None) -> None:
         """Insert () at the cursor."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        self.beginCommand(w, undoType='insert-parenthesis')
-        i = w.getInsertPoint()
-        w.insert(i, '()')
-        w.setInsertPoint(i + 1)
-        self.endCommand(changed=True, setLabel=False)
+        with u.change_node(p, 'insert-parenthesis'):
+            i = w.getInsertPoint()
+            w.insert(i, '()')
+            w.setInsertPoint(i + 1)
+            p.v.b = w.getAllText()
 
     # @+node:ekr.20150514063305.265: *4* ec.insertSoftTab
     @cmd('insert-soft-tab')
     def insertSoftTab(self, event: LeoKeyEvent | None = None) -> None:
         """Insert spaces equivalent to one tab."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
-            return
-        name = c.widget_name(w)
-        if name.startswith('head'):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
         tab_width = abs(c.getTabWidth(c.p))
         ins = w.getInsertPoint()
-        self.beginCommand(w, undoType='insert-soft-tab')
-        w.insert(ins, ' ' * tab_width)
-        ins += tab_width
-        w.setSelectionRange(ins, ins, insert=ins)
-        self.endCommand()
+        with u.change_node(p, 'insert-soft-tab'):
+            w.insert(ins, ' ' * tab_width)
+            ins += tab_width
+            w.setSelectionRange(ins, ins, insert=ins)
+            p.v.b = w.getAllText()
 
     # @+node:ekr.20150514063305.266: *4* ec.removeBlankLines (remove-blank-lines)
     @cmd('remove-blank-lines')
@@ -2047,12 +2011,13 @@ class EditCommandsClass(BaseEditCommandsClass):
 
         Select all lines if there is no existing selection.
         """
-        c, p, u = self.c, self.c.p, self.c.undoer
+        c = self.c
+        p = c.p
+        u = c.undoer
         w = event.w if event else c.frame.body.wrapper
-        if not w:
+        if not w:  # pragma: no cover
             return
-        # "Before" snapshot.
-        bunch = u.beforeChangeBody(p)
+
         # Initial data.
         oldYview = w.getYScrollPosition()
         lines = g.splitLines(w.getAllText())
@@ -2068,26 +2033,28 @@ class EditCommandsClass(BaseEditCommandsClass):
             return  # pragma: no cover (defensive)
         # Set p.b and w's text first.
         result = ''.join(result_list)
-        p.b = result
-        w.setAllText(result)
         i, j = 0, max(0, len(result) - 1)
-        w.setSelectionRange(i, j, insert=j)
-        w.setYScrollPosition(oldYview)
-        # "after" snapshot.
-        c.undoer.afterChangeBody(p, 'remove-blank-lines', bunch)
+        with u.change_node(p, 'remove-blank-lines'):
+            p.v.b = result
+            w.setAllText(result)
+            w.setSelectionRange(i, j, insert=j)
+            w.setYScrollPosition(oldYview)
 
     # @+node:ekr.20150514063305.267: *4* ec.replaceCurrentCharacter
     @cmd('replace-current-character')
     def replaceCurrentCharacter(self, event: LeoKeyEvent | None = None) -> None:
         """Replace the current character with the next character typed."""
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
         self.w = event.w if event else c.frame.body.wrapper
         if self.w:
             k.setLabelBlue('Replace Character: ')
             k.get1Arg(event, handler=self.replaceCurrentCharacter1)
 
     def replaceCurrentCharacter1(self, event: LeoKeyEvent | None = None) -> None:
-        c, k, w = self.c, self.c.k, self.w
+        c = self.c
+        k = c.k
+        w = self.w
         if ch := k.arg:
             i, j = w.getSelectionRange()
             if i > j:
@@ -2117,15 +2084,15 @@ class EditCommandsClass(BaseEditCommandsClass):
         It handles undo, bodykey events, tabs, back-spaces and bracket matching.
         """
         trace = 'keys' in g.app.debug
-        c, p, u = self.c, self.c.p, self.c.undoer
+        c = self.c
+        p = c.p
+        u = c.undoer
         undoType = 'Typing'
         if not event:
-            return  # PR #4812
+            return
         w = event.w
-        if not w:
-            return  # PR #4812
         if not g.isTextWrapper(w):
-            return  # pragma: no cover (defensive)
+            return
         # @+<< set local vars >>
         # @+node:ekr.20150514063305.269: *5* << set local vars >> (selfInsertCommand)
         stroke = event.stroke
@@ -2172,20 +2139,7 @@ class EditCommandsClass(BaseEditCommandsClass):
         # Update the text and handle undo.
         newText = w.getAllText()
         if newText != oldText:
-            # Call u.doTyping to honor the user's undo granularity.
-            newSel = w.getSelectionRange()
-            newInsert = w.getInsertPoint()
-            newSel = w.getSelectionRange()
-            u.doTyping(
-                p,
-                'Typing',
-                oldText,
-                newText,
-                oldSel=oldSel,
-                oldYview=oldYview,
-                newInsert=newInsert,
-                newSel=newSel,
-            )
+            u.type_text(p, oldIns=oldIns, oldSel=oldSel, oldText=oldText, oldYview=oldYview, w=w)
         g.doHook("bodykey2", c=c, p=p, ch=ch, oldSel=oldSel, undoType=undoType)
 
     # @+node:ekr.20160924135613.1: *5* ec.doPlainChar
@@ -2199,7 +2153,8 @@ class EditCommandsClass(BaseEditCommandsClass):
         stroke: g.KeyStroke,
         w: QTextMixin,
     ) -> None:
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         isPlain = stroke.find('Alt') == -1 and stroke.find('Ctrl') == -1
         if not isPlain:
             g.trace(f"Not plain: {stroke!r} {g.callers()}")
@@ -2276,7 +2231,6 @@ class EditCommandsClass(BaseEditCommandsClass):
     ) -> None:
         """Flash matching brackets at char ch at position i at widget w."""
         d = {}
-        # pylint: disable=consider-using-enumerate
         if ch in self.openBracketsList:
             for z in range(len(self.openBracketsList)):
                 d[self.openBracketsList[z]] = self.closeBracketsList[z]
@@ -2304,7 +2258,8 @@ class EditCommandsClass(BaseEditCommandsClass):
 
     # @+node:ekr.20150514063305.274: *5* ec.insertNewlineHelper
     def insertNewlineHelper(self, w: QTextMixin, oldSel: tuple[int, int], undoType: str) -> None:
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         i, j = oldSel
         ch = '\n'
         if i != j:
@@ -2457,46 +2412,46 @@ class EditCommandsClass(BaseEditCommandsClass):
     def moveLineToNextNode(self, event: LeoKeyEvent | None = None) -> None:
         """Move one or *trailing* lines to the start of the next node."""
         c = self.c
-        if not c.p.threadNext():
-            return
-        w = event.w if event else c.frame.body.wrapper
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
         if not g.isTextWrapper(w):
+            return
+        if not p.threadNext():
             return
         s = w.getAllText()
         sel_1, sel_2 = w.getSelectionRange()
         i, junk = g.getLine(s, sel_1)
-        i2, j = g.getLine(s, sel_2)
-        lines = s[i:j]
+        lines = s[i:]  # PR #5020
         if not lines.strip():
             return
-        self.beginCommand(w, undoType='move-lines-to-next-node')
-        try:
-            next_i, next_j = g.getLine(s, j)
-            w.delete(i, next_j)
-            c.p.b = w.getAllText().rstrip() + '\n'
-            c.selectPosition(c.p.threadNext())
-            c.p.b = lines + '\n' + c.p.b
-            c.recolor()
-        finally:
-            self.endCommand(changed=True, setLabel=True)
+        with u.change_outline('move-lines-to-next-node'):
+            w.delete(i, len(s))  # PR #5020
+            p.v.b = w.getAllText().rstrip() + '\n'
+            c.p = p = p.threadNext()
+            p.v.b = lines + '\n' + p.v.b
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.284: *4* ec.splitLine
     @cmd('split-line')
     def splitLine(self, event: LeoKeyEvent | None = None) -> None:
         """Split a line at the cursor position."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        self.beginCommand(w, undoType='split-line')
-        s = w.getAllText()
-        ins = w.getInsertPoint()
-        w.setAllText(s[:ins] + '\n' + s[ins:])
-        w.setInsertPoint(ins + 1)
-        self.endCommand(changed=True, setLabel=True)
+        with u.change_node(p, 'split-line'):
+            s = w.getAllText()
+            ins = w.getInsertPoint()
+            w.setAllText(s[:ins] + '\n' + s[ins:])
+            w.setInsertPoint(ins + 1)
+            p.v.b = w.getAllText()
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.285: *3* ec: move cursor
-    # @+node:ekr.20150514063305.286: *4* ec. helpers
+    # @+node:ekr.20150514063305.286: *4* ec. helpers (fully converted)
     # @+node:ekr.20150514063305.287: *5* ec.extendHelper
     def extendHelper(
         self,
@@ -2512,7 +2467,8 @@ class EditCommandsClass(BaseEditCommandsClass):
         extend: Clear the selection unless this is True.
         spot:   The *new* insert point.
         """
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         extend = extend or self.extendMode
         ins = w.getInsertPoint()
         i, j = w.getSelectionRange()
@@ -2566,7 +2522,9 @@ class EditCommandsClass(BaseEditCommandsClass):
         Common helper method for commands the move the cursor
         in a way that can be described by a Tk Text expression.
         """
-        c, k = self.c, self.c.k
+        c = self.c
+        k = c.k
+        # This method *must* work everywhere.
         w = event.w if event else c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return
@@ -2583,6 +2541,7 @@ class EditCommandsClass(BaseEditCommandsClass):
     # @+node:ekr.20150514063305.305: *5* ec.moveWithinLineHelper
     def moveWithinLineHelper(self, event: LeoKeyEvent | None, spot: str, extend: bool) -> None:
         c = self.c
+        # This helper *must* work in headlines.
         w = event.w if event else c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return
@@ -2633,6 +2592,7 @@ class EditCommandsClass(BaseEditCommandsClass):
         The cursor is placed at the start of the word unless end=True
         """
         c = self.c
+        # This helper *must* work in headlines.
         w = event.w if event else c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return  # pragma: no cover (defensive)
@@ -2933,6 +2893,7 @@ class EditCommandsClass(BaseEditCommandsClass):
     # @+node:ekr.20150514063305.297: *5* ec.moveToCharacterHelper
     def moveToCharacterHelper(self, event: LeoKeyEvent | None, spot: str, extend: bool) -> None:
         c = self.c
+        # This helper *must* work in headlines.
         w = event.w if event else c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return
@@ -3055,7 +3016,7 @@ class EditCommandsClass(BaseEditCommandsClass):
     ) -> tuple[int, int]:
         """Compute the word at the cursor. Select it if select arg is True."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
+        w = event.w if event else c.frame.body.wrapper  # Valid in headlines.
         if not g.isTextWrapper(w):
             return 0, 0
         assert isinstance(w, QTextMixin)
@@ -3263,11 +3224,13 @@ class EditCommandsClass(BaseEditCommandsClass):
         self.forwardParagraphHelper(event, extend=True)
 
     # @+node:ekr.20150514063305.309: *5* ec.backwardParagraphHelper
-    def backwardParagraphHelper(self, event: LeoKeyEvent | None, extend: bool) -> None:
+    def backwardParagraphHelper(
+        self,
+        event: LeoKeyEvent | None,  # Required by moveToHelper.
+        extend: bool,
+    ) -> None:
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not w:
-            return
+        w = c.frame.body.wrapper
         if not g.isTextWrapper(w):
             return
         s = w.getAllText()
@@ -3538,59 +3501,39 @@ class EditCommandsClass(BaseEditCommandsClass):
     def backwardKillParagraph(self, event: LeoKeyEvent | None = None) -> None:
         """Kill the previous paragraph."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not w:
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        if not g.isTextWrapper(w):
-            return
-        self.beginCommand(w, undoType='backward-kill-paragraph')
-        try:
-            self.backwardParagraphHelper(event, extend=True)
+        with u.change_node(p, 'backward-kill-paragraph'):
+            self.backwardParagraphHelper(None, extend=True)
             i, j = w.getSelectionRange()
             if i > 0:
                 i = min(i + 1, j)
-            c.killBufferCommands.killParagraphHelper(event, i, j)
+            c.killBufferCommands.killParagraphHelper(i, j)
+            p.v.b = w.getAllText()
             w.setSelectionRange(i, i, insert=i)
-        finally:
-            self.endCommand(changed=True, setLabel=True)
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.321: *4* ec.fillRegion
     @cmd('fill-region')
     def fillRegion(self, event: LeoKeyEvent | None = None) -> None:
         """Fill all paragraphs in the selected text."""
-        c, p = self.c, self.c.p
-        undoType = 'fill-region'
-        w = event.w if event else c.frame.body.wrapper
-        if not w:
-            return
-        if not g.isTextWrapper(w):
-            return
-        i, j = w.getSelectionRange()
-        c.undoer.beforeChangeGroup(p, undoType)
-        while 1:
-            progress = w.getInsertPoint()
-            c.reformatParagraph(event, undoType='reformat-paragraph')
-            ins = w.getInsertPoint()
-            s = w.getAllText()
-            w.setInsertPoint(ins)
-            if progress >= ins or ins >= j or ins >= len(s):
-                break
-        c.undoer.afterChangeGroup(p, undoType)
-
-    # @+node:ekr.20150514063305.322: *4* ec.fillRegionAsParagraph
-    @cmd('fill-region-as-paragraph')
-    def fillRegionAsParagraph(self, event: LeoKeyEvent | None = None) -> None:
-        """Fill the selected text."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not w:
-            return
+        u = c.undoer
+        w = c.frame.body.wrapper  # Only valid in body pane.
         if not g.isTextWrapper(w):
             return
-        if not self._checkSelection(event):
-            return
-        self.beginCommand(w, undoType='fill-region-as-paragraph')
-        self.endCommand(changed=True, setLabel=True)
+        with u.change_outline('fill-region'):
+            _i, j = w.getSelectionRange()
+            while 1:
+                progress = w.getInsertPoint()
+                c.reformatParagraph(event, 'fill-region')
+                ins = w.getInsertPoint()
+                s = w.getAllText()
+                if progress >= ins or ins >= j or ins >= len(s):
+                    break
 
     # @+node:ekr.20150514063305.323: *4* ec.fillParagraph
     @cmd('fill-paragraph')
@@ -3612,19 +3555,16 @@ class EditCommandsClass(BaseEditCommandsClass):
     def killParagraph(self, event: LeoKeyEvent | None = None) -> None:
         """Kill the present paragraph."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not w:
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        if not g.isTextWrapper(w):
-            return
-        self.beginCommand(w, undoType='kill-paragraph')
-        try:
+        with u.change_node(p, 'kill-paragraph'):
             self.extendToParagraph(event)
             i, j = w.getSelectionRange()
-            c.killBufferCommands.killParagraphHelper(event, i, j)
-            w.setSelectionRange(i, i, insert=i)
-        finally:
-            self.endCommand(changed=True, setLabel=True)
+            c.killBufferCommands.killParagraphHelper(i, j)
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.325: *4* ec.extend-to-paragraph & helper
     @cmd('extend-to-paragraph')
@@ -3676,19 +3616,18 @@ class EditCommandsClass(BaseEditCommandsClass):
         w.setSelectionRange(i1, j, insert=j)
 
     # @+node:ekr.20150514063305.327: *3* ec: region
-    # @+node:ekr.20150514063305.328: *4* ec.tabIndentRegion (indent-rigidly)
+    # @+node:ekr.20150514063305.328: *4* ec.tabIndentRegion
     @cmd('indent-rigidly')
     def tabIndentRegion(self, event: LeoKeyEvent | None = None) -> None:
         """Insert a hard tab at the start of each line of the selected text."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not w:
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        if not g.isTextWrapper(w):
+        if not w.hasSelection():  # pragma: no cover
             return
-        if not self._checkSelection(event):
-            return  # pragma: no cover (defensive)
-        self.beginCommand(w, undoType='indent-rigidly')
         s = w.getAllText()
         i1, j1 = w.getSelectionRange()
         i, junk = g.getLine(s, i1)
@@ -3697,10 +3636,12 @@ class EditCommandsClass(BaseEditCommandsClass):
         n = len(lines)
         lines_s = ''.join('\t' + line for line in lines)
         s = s[:i] + lines_s + s[j:]
-        w.setAllText(s)
-        # Retain original row/col selection.
-        w.setSelectionRange(i1, j1 + n, insert=j1 + n)
-        self.endCommand(changed=True, setLabel=True)
+        with u.change_node(p, 'indent-rigidly'):
+            w.setAllText(s)
+            # Retain original row/col selection.
+            w.setSelectionRange(i1, j1 + n, insert=j1 + n)
+            p.v.b = s
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.329: *4* ec.countRegion
     @cmd('count-region')
@@ -3730,10 +3671,10 @@ class EditCommandsClass(BaseEditCommandsClass):
         Move all lines containing any selected text down one line.
         """
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not w:
-            return
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
         s = w.getAllText()
         sel_1, sel_2 = w.getSelectionRange()
@@ -3743,15 +3684,14 @@ class EditCommandsClass(BaseEditCommandsClass):
         lines = s[i:j]
         # Select from start of the first line to the *start* of the last line.
         # This prevents selection creep.
-        self.beginCommand(w, undoType='move-lines-down')
-        try:
-            next_i, next_j = g.getLine(s, j)  # 2011/04/01: was j+1
-            next_line = s[next_i:next_j]
-            n2 = next_j - next_i
+        next_i, next_j = g.getLine(s, j)  # 2011/04/01: was j+1
+        next_line = s[next_i:next_j]
+        n2 = next_j - next_i
+        with u.change_node(p, 'move-lines-down'):
             if j < len(s):
                 w.delete(i, next_j)
                 if next_line.endswith('\n'):
-                    # Simply swap positions with next line
+                    # Swap positions with next line
                     new_lines = next_line + lines
                 else:
                     # Last line of the body to be moved up doesn't end in a newline
@@ -3761,13 +3701,11 @@ class EditCommandsClass(BaseEditCommandsClass):
                 w.insert(i, new_lines)
                 w.setSelectionRange(sel_1 + n2, sel_2 + n2, insert=insert_pt + n2)
             else:
-                # Leo 5.6: insert a blank line before the selected lines.
+                # Insert a blank line before the selected lines.
                 w.insert(i, '\n')
                 w.setSelectionRange(sel_1 + 1, sel_2 + 1, insert=insert_pt + 1)
-            # Fix bug 799695: colorizer bug after move-lines-up into a docstring
-            c.recolor()
-        finally:
-            self.endCommand(changed=True, setLabel=True)
+            p.v.b = w.getAllText()
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.331: *4* ec.moveLinesUp
     @cmd('move-lines-up')
@@ -3776,26 +3714,25 @@ class EditCommandsClass(BaseEditCommandsClass):
         Move all lines containing any selected text up one line.
         """
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not w:
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        if not g.isTextWrapper(w):
-            return  # pragma: no cover (defensive)
         s = w.getAllText()
         sel_1, sel_2 = w.getSelectionRange()
         insert_pt = w.getInsertPoint()  # 2011/04/01
         i, junk = g.getLine(s, sel_1)
         i2, j = g.getLine(s, sel_2)
         lines = s[i:j]
-        self.beginCommand(w, undoType='move-lines-up')
-        try:
-            prev_i, prev_j = g.getLine(s, i - 1)
-            prev_line = s[prev_i:prev_j]
-            n2 = prev_j - prev_i
+        prev_i, prev_j = g.getLine(s, i - 1)
+        prev_line = s[prev_i:prev_j]
+        n2 = prev_j - prev_i
+        with u.change_node(p, 'move-lines-up'):
             if i > 0:
                 w.delete(prev_i, j)
                 if lines.endswith('\n'):
-                    # Simply swap positions with next line
+                    # Swap positions with next line
                     new_lines = lines + prev_line
                 else:
                     # Lines to be moved up don't end in a newline while the
@@ -3804,22 +3741,24 @@ class EditCommandsClass(BaseEditCommandsClass):
                 w.insert(prev_i, new_lines)
                 w.setSelectionRange(sel_1 - n2, sel_2 - n2, insert=insert_pt - n2)
             else:
-                # Leo 5.6: Insert a blank line after the line.
+                # Insert a blank line after the line.
                 w.insert(j, '\n')
                 w.setSelectionRange(sel_1, sel_2, insert=sel_1)
-            # Fix bug 799695: colorizer bug after move-lines-up into a docstring
-            c.recolor()
-        finally:
-            self.endCommand(changed=True, setLabel=True)
+            p.v.b = w.getAllText()
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.332: *4* ec.reverseRegion
     @cmd('reverse-region')
     def reverseRegion(self, event: LeoKeyEvent | None = None) -> None:
         """Reverse the order of lines in the selected text."""
-        w = event.w if event else None
-        if not w or not self._checkSelection(event):
-            return  # pragma: no cover (defensive)
-        self.beginCommand(w, undoType='reverse-region')
+        c = self.c
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
+            return
+        if not w.hasSelection():  # pragma: no cover
+            return
         s = w.getAllText()
         i1, j1 = w.getSelectionRange()
         i, junk = g.getLine(s, i1)
@@ -3828,37 +3767,38 @@ class EditCommandsClass(BaseEditCommandsClass):
         aList = txt.split('\n')
         aList.reverse()
         txt = '\n'.join(aList) + '\n'
-        w.setAllText(s[:i1] + txt + s[j1:])
-        ins = i1 + len(txt) - 1
-        w.setSelectionRange(ins, ins, insert=ins)
-        self.endCommand(changed=True, setLabel=True)
+        with u.change_node(p, 'reverse-region'):
+            w.setAllText(s[:i1] + txt + s[j1:])
+            ins = i1 + len(txt) - 1
+            w.setSelectionRange(ins, ins, insert=ins)
+            p.v.b = w.getAllText()
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.333: *4* ec.up/downCaseRegion & helper
     @cmd('downcase-region')
     def downCaseRegion(self, event: LeoKeyEvent | None = None) -> None:
         """Convert all characters in the selected text to lower case."""
-        self.caseHelper(event, 'low', 'downcase-region')
+        self.caseHelper('low', 'downcase-region')
 
     @cmd('toggle-case-region')
     def toggleCaseRegion(self, event: LeoKeyEvent | None = None) -> None:
         """Toggle the case of all characters in the selected text."""
-        self.caseHelper(event, 'toggle', 'toggle-case-region')
+        self.caseHelper('toggle', 'toggle-case-region')
 
     @cmd('upcase-region')
     def upCaseRegion(self, event: LeoKeyEvent | None = None) -> None:
         """Convert all characters in the selected text to UPPER CASE."""
-        self.caseHelper(event, 'up', 'upcase-region')
+        self.caseHelper('up', 'upcase-region')
 
-    def caseHelper(self, event: LeoKeyEvent | None, way: str, undoType: str) -> None:
+    def caseHelper(self, way: str, undoType: str) -> None:
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not w:
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        if not g.isTextWrapper(w):
+        if not w.hasSelection():  # pragma: no cover
             return
-        if not w.hasSelection():
-            return
-        self.beginCommand(w, undoType=undoType)
         s = w.getAllText()
         i, j = w.getSelectionRange()
         ins = w.getInsertPoint()
@@ -3871,10 +3811,12 @@ class EditCommandsClass(BaseEditCommandsClass):
             assert way == 'toggle'
             sel = s2.swapcase()
         s2 = s[:i] + sel + s[j:]
-        if changed := s2 != s:
-            w.setAllText(s2)
-            w.setSelectionRange(i, j, insert=ins)
-        self.endCommand(changed=changed, setLabel=True)
+        if s2 != s:
+            with u.change_node(p, undoType):
+                w.setAllText(s2)
+                w.setSelectionRange(i, j, insert=ins)
+                p.v.b = w.getAllText()
+                c.k.resetLabel()
 
     # @+node:ekr.20150514063305.334: *3* ec: scrolling
     # @+node:ekr.20150514063305.335: *4* ec.scrollUp/Down & helper
@@ -3992,44 +3934,43 @@ class EditCommandsClass(BaseEditCommandsClass):
         comparison.
         """
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not w:
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        if not g.isTextWrapper(w):
+        if not w.hasSelection():  # pragma: no cover
             return
-        if not self._checkSelection(event):
-            return  # pragma: no cover (defensive)
         s = w.getAllText()
 
         def toInt(index: str) -> int:
             return g.toPythonIndex(s, index)
 
-        self.beginCommand(w, undoType='sort-columns')
-        try:
-            sel_1, sel_2 = w.getSelectionRange()
-            sint1, sint2 = g.convertPythonIndexToRowCol(s, sel_1)
-            sint3, sint4 = g.convertPythonIndexToRowCol(s, sel_2)
-            sint1 += 1
-            sint3 += 1
-            i, junk = g.getLine(s, sel_1)
-            junk, j = g.getLine(s, sel_2)
-            txt = s[i:j]
-            columns = [
-                w.get(
-                    toInt(f"{z}.{sint2}"),
-                    toInt(f"{z}.{sint4}"),
-                )
-                for z in range(sint1, sint3 + 1)
-            ]
-            aList = g.splitLines(txt)
-            zlist = list(zip(columns, aList))
-            zlist.sort()
-            s = ''.join([z[1] for z in zlist])
+        sel_1, sel_2 = w.getSelectionRange()
+        sint1, sint2 = g.convertPythonIndexToRowCol(s, sel_1)
+        sint3, sint4 = g.convertPythonIndexToRowCol(s, sel_2)
+        sint1 += 1
+        sint3 += 1
+        i, junk = g.getLine(s, sel_1)
+        junk, j = g.getLine(s, sel_2)
+        txt = s[i:j]
+        columns = [
+            w.get(
+                toInt(f"{z}.{sint2}"),
+                toInt(f"{z}.{sint4}"),
+            )
+            for z in range(sint1, sint3 + 1)
+        ]
+        aList = g.splitLines(txt)
+        zlist = list(zip(columns, aList))
+        zlist.sort()
+        s = ''.join([z[1] for z in zlist])
+        with u.change_node(p, 'sort-columns'):
             w.delete(i, j)
             w.insert(i, s)
             w.setSelectionRange(sel_1, sel_1 + len(s), insert=sel_1 + len(s))
-        finally:
-            self.endCommand(changed=True, setLabel=True)
+            p.v.b = w.getAllText()
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.340: *4* ec.sortLines commands
     @cmd('reverse-sort-lines-ignoring-case')
@@ -4049,42 +3990,43 @@ class EditCommandsClass(BaseEditCommandsClass):
 
     @cmd('sort-lines')
     def sortLines(
-        self, event: LeoKeyEvent | None = None, ignoreCase: bool = False, reverse: bool = False
+        self,
+        event: LeoKeyEvent | None = None,
+        ignoreCase: bool = False,
+        reverse: bool = False,
     ) -> None:
         """Sort the selected lines."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not c:
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        if not g.isTextWrapper(w):
+        if not w.hasSelection():  # pragma: no cover
             return
-        if not self._checkSelection(event):
-            return
-        undoType = 'reverse-sort-lines' if reverse else 'sort-lines'
-        self.beginCommand(w, undoType=undoType)
-        try:
-            s = w.getAllText()
-            sel1, sel2 = w.getSelectionRange()
-            ins = w.getInsertPoint()
-            i, junk = g.getLine(s, sel1)
-            junk, j = g.getLine(s, sel2)
-            s2 = s[i:j]
-            if not s2.endswith('\n'):
-                s2 = s2 + '\n'
-            aList = g.splitLines(s2)
 
-            def lower(s: str) -> str:
-                return s.lower() if ignoreCase else s
+        def lower(s: str) -> str:
+            return s.lower() if ignoreCase else s
 
-            aList.sort(key=lower)  # key is a function that extracts args.
-            if reverse:
-                aList.reverse()
-            s = ''.join(aList)
+        s = w.getAllText()
+        sel1, sel2 = w.getSelectionRange()
+        ins = w.getInsertPoint()
+        i, junk = g.getLine(s, sel1)
+        junk, j = g.getLine(s, sel2)
+        s2 = s[i:j]
+        if not s2.endswith('\n'):
+            s2 = s2 + '\n'
+        aList = g.splitLines(s2)
+        aList.sort(key=lower)
+        if reverse:
+            aList.reverse()
+        s = ''.join(aList)
+        with u.change_node(p, 'reverse-sort-lines' if reverse else 'sort-lines'):
             w.delete(i, j)
             w.insert(i, s)
             w.setSelectionRange(sel1, sel2, insert=ins)
-        finally:
-            self.endCommand(changed=True, setLabel=True)
+            p.v.b = w.getAllText()
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.343: *3* ec: swap/transpose
     # @+node:ekr.20150514063305.344: *4* ec.transposeLines
@@ -4092,10 +4034,10 @@ class EditCommandsClass(BaseEditCommandsClass):
     def transposeLines(self, event: LeoKeyEvent | None = None) -> None:
         """Transpose the line containing the cursor with the preceding line."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not w:
-            return
-        if not g.isTextWrapper(w):
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
         ins = w.getInsertPoint()
         s = w.getAllText()
@@ -4103,20 +4045,21 @@ class EditCommandsClass(BaseEditCommandsClass):
             return
         i, j = g.getLine(s, ins)
         line1 = s[i:j]
-        self.beginCommand(w, undoType='transpose-lines')
-        if i == 0:  # Transpose the next line.
-            i2, j2 = g.getLine(s, j + 1)
-            line2 = s[i2:j2]
-            w.delete(0, j2)
-            w.insert(0, line2 + line1)
-            w.setInsertPoint(j2 - 1)
-        else:  # Transpose the previous line.
-            i2, j2 = g.getLine(s, i - 1)
-            line2 = s[i2:j2]
-            w.delete(i2, j)
-            w.insert(i2, line1 + line2)
-            w.setInsertPoint(j - 1)
-        self.endCommand(changed=True, setLabel=True)
+        with u.change_node(p, 'transpose-lines'):
+            if i == 0:  # Transpose the next line.
+                i2, j2 = g.getLine(s, j + 1)
+                line2 = s[i2:j2]
+                w.delete(0, j2)
+                w.insert(0, line2 + line1)
+                w.setInsertPoint(j2 - 1)
+            else:  # Transpose the previous line.
+                i2, j2 = g.getLine(s, i - 1)
+                line2 = s[i2:j2]
+                w.delete(i2, j)
+                w.insert(i2, line1 + line2)
+                w.setInsertPoint(j - 1)
+            p.v.b = w.getAllText()
+            c.k.resetLabel()
 
     # @+node:ekr.20150514063305.345: *4* ec.transposeWords
     @cmd('transpose-words')
@@ -4127,48 +4070,50 @@ class EditCommandsClass(BaseEditCommandsClass):
         transposes into ‘BAR, FOO’.
         """
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if not w:
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        if not g.isTextWrapper(w):
-            return
-        self.beginCommand(w, undoType='transpose-words')
-        s = w.getAllText()
-        i1, j1 = self.extendToWord(event, select=False)
-        s1 = s[i1:j1]
-        if i1 > j1:
-            i1, j1 = j1, i1
-        # Search for the next word.
-        k = j1 + 1
-        while k < len(s) and s[k] != '\n' and not g.isWordChar1(s[k]):
-            k += 1
-        if changed := k < len(s):
-            ws = s[j1:k]
-            w.setInsertPoint(k + 1)
-            i2, j2 = self.extendToWord(event, select=False)
-            s2 = s[i2:j2]
-            s3 = s[:i1] + s2 + ws + s1 + s[j2:]
-            w.setAllText(s3)
-            w.setSelectionRange(j1, j1, insert=j1)
-        self.endCommand(changed=changed, setLabel=True)
+        with u.change_node(p, 'transpose-words'):
+            s = w.getAllText()
+            i1, j1 = self.extendToWord(event, select=False)
+            s1 = s[i1:j1]
+            if i1 > j1:
+                i1, j1 = j1, i1
+            # Search for the next word.
+            k = j1 + 1
+            while k < len(s) and s[k] != '\n' and not g.isWordChar1(s[k]):
+                k += 1
+            if k < len(s):
+                ws = s[j1:k]
+                w.setInsertPoint(k + 1)
+                i2, j2 = self.extendToWord(event, select=False)
+                s2 = s[i2:j2]
+                s3 = s[:i1] + s2 + ws + s1 + s[j2:]
+                w.setAllText(s3)
+                w.setSelectionRange(j1, j1, insert=j1)
+                p.v.b = w.getAllText()
+                c.k.resetLabel()
 
     # @+node:ekr.20150514063305.346: *4* ec.swapCharacters & transeposeCharacters
     @cmd('transpose-chars')
     def transposeCharacters(self, event: LeoKeyEvent | None = None) -> None:
         """Swap the characters at the cursor."""
         c = self.c
-        w = event.w if event else c.frame.body.wrapper
-        if w is None:
+        p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
+        if not g.isTextWrapper(w):  # pragma: no cover
             return
-        if not g.isTextWrapper(w):
-            return
-        self.beginCommand(w, undoType='swap-characters')
         s = w.getAllText()
         i = w.getInsertPoint()
         if 0 < i < len(s):
-            w.setAllText(s[: i - 1] + s[i] + s[i - 1] + s[i + 1 :])
-            w.setSelectionRange(i, i, insert=i)
-        self.endCommand(changed=True, setLabel=True)
+            with u.change_node(p, 'swap-characters'):
+                w.setAllText(s[: i - 1] + s[i] + s[i - 1] + s[i + 1 :])
+                w.setSelectionRange(i, i, insert=i)
+                p.v.b = w.getAllText()
+                c.k.resetLabel()
 
     swapCharacters = transposeCharacters
 
@@ -4181,34 +4126,21 @@ class EditCommandsClass(BaseEditCommandsClass):
         p = c.p
         u = c.undoer
         if p and p.v.u:
-            bunch = u.beforeChangeUA(p)
-            p.v.u = {}
-            # #1276.
-            p.setDirty()
-            c.setChanged()
-            u.afterChangeUA(p, 'clear-node-uas', bunch)
-            c.redraw()
+            with u.change_outline('clear-node-uas'):
+                p.v.u = {}
+                p.setDirty()
 
     @cmd('clear-all-uas')
     def clearAllUas(self, event: LeoKeyEvent | None = None) -> None:
         """Clear all uAs in the entire outline."""
-        c, u, undoType = self.c, self.c.undoer, 'clear-all-uas'
-        # #1276.
-        changed = False
-        first_p = c.p
-        for p in c.all_unique_positions():
-            if p.v.u:
-                if not changed:  # #4443
-                    u.beforeChangeGroup(first_p, undoType)
-                    changed = True
-                bunch = u.beforeChangeUA(p)
-                p.v.u = {}
-                p.setDirty()
-                u.afterChangeUA(p, undoType, bunch)
-        if changed:
-            c.setChanged()
-            u.afterChangeGroup(c.p, undoType)
-            c.redraw()
+        c = self.c
+        u = c.undoer
+        changed_v = [v for v in c.all_unique_nodes()]
+        if changed_v:
+            with u.change_outline('clear-all-uas'):
+                for v in changed_v:
+                    v.u = {}
+                    v.setDirty()
 
     # @+node:ekr.20150514063305.350: *4* ec.showUas & showAllUas
     @cmd('show-all-uas')
@@ -4241,27 +4173,26 @@ class EditCommandsClass(BaseEditCommandsClass):
             k.setLabelBlue('Set uA: ')
             k.get1Arg(event, handler=self.setUa1)
 
-    def setUa1(self) -> None:
+    def setUa1(self, event: LeoKeyEvent | None = None) -> None:
         k = self.c.k
         self.uaName = k.arg
         s = f"Set uA: {self.uaName} To: "
         k.setLabelBlue(s)
         k.getNextArg(self.setUa2)
 
-    def setUa2(self) -> None:
-        c, k, u = self.c, self.c.k, self.c.undoer
+    def setUa2(self, event: LeoKeyEvent | None = None) -> None:
+        c = self.c
+        k = c.k
         p = c.p
+        u = c.undoer
         val = k.arg
         d = p.v.u
-        bunch = u.beforeChangeUA(p)
-        d[self.uaName] = val
-        p.setDirty()
-        c.setChanged()
-        u.afterChangeUA(p, 'set-ua', bunch)
-        self.showNodeUas()
         k.clearState()
         k.resetLabel()
         k.showStateAndMode()
+        with u.change_node(p, 'set-ua'):
+            d[self.uaName] = val
+        self.showNodeUas()
 
     # @-others
 

@@ -85,7 +85,70 @@ def reloadSettings(self: Self, event: LeoKeyEvent | None = None) -> None:
         c.reloadConfigurableSettings()
 
 
-# @+node:ekr.20200422075655.1: ** c_file.restartLeo
+# @+node:ekr.20200422075655.1: ** c_file.forceRestartLeo
+@g.commander_command('restart-leo-force')
+def forceRestartLeo(self: Self, event: LeoKeyEvent | None = None) -> None:
+    """Restart Leo, reloading all presently open outlines."""
+    verbose = False
+    c = self
+    # Write .leoRecentFiles.txt.
+    g.app.recentFilesManager.writeRecentFilesFile(c)
+    # Officially begin the restart process. A flag for efc.ask and efc.on_idle.
+    g.app.restarting = True
+    # Save session data.
+    g.app.saveSession()
+    g.app.setLog(None)  # Kill the log.
+    # Close all unsaved outlines.
+    for c in g.app.commanders():
+        frame = c.frame
+        # This is similar to g.app.closeLeoWindow.
+        g.doHook("close-frame", c=c)
+        # Save the window state
+        # This may remove frame from the window list.
+        if frame in g.app.windowList:
+            g.app.destroyWindow(frame)
+            g.app.windowList.remove(frame)
+        else:
+            # #69.
+            g.app.forgetOpenFile(fn=c.fileName())
+    g.app.windowList = []
+    # Complete the shutdown.
+    g.app.finishQuit()
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # Restart Leo with subprocess.run.
+    if verbose:
+        print('')
+    else:
+        g.cls()
+    print('Restarting Leo...')
+    if verbose:
+        print(f"os.chdir({g.app.initial_cwd})")
+
+    os.chdir(g.app.initial_cwd)
+    if 1:  # #3916.
+        if g.isWindows:
+            sys_args = [z.replace('/', os.sep) for z in sys.argv]
+        else:
+            sys_args = sys.argv[:]
+        args = [sys.executable] + sys_args
+    else:
+        # #3141: Remember all open outlines.
+        restart_paths: list[str] = [c.fileName() for c in g.app.commanders() if c.fileName()]
+        if g.isWindows:
+            restart_paths = [z.replace('/', os.sep) for z in restart_paths]
+        # Warning: Python 3.9 does not allow newlines within f-strings.
+        leo_editor_dir = os.path.normpath(os.path.join(g.app.loadDir, '..', '..'))
+        launchLeo_s = rf'{leo_editor_dir}{os.sep}launchLeo.py'
+        args = [sys.executable, launchLeo_s] + restart_paths + ['--no-splash']
+    args_s = 'subprocess.run([\n  ' + ',\n  '.join(args) + '\n])'
+    if verbose:
+        print(args_s)
+    print('')
+    subprocess.run(args)
+
+
+# @+node:ekr.20261003164719.1: ** c_file.restartLeo
 @g.commander_command('restart-leo')
 def restartLeo(self: Self, event: LeoKeyEvent | None = None) -> None:
     """Restart Leo, reloading all presently open outlines."""
@@ -157,7 +220,7 @@ def restartLeo(self: Self, event: LeoKeyEvent | None = None) -> None:
     if verbose:
         print(args_s)
     print('')
-    subprocess.run(args)  # pylint: disable=subprocess-run-check
+    subprocess.run(args)
 
 
 # @+node:ekr.20031218072017.2820: ** c_file.top level
@@ -285,14 +348,12 @@ def import_txt_file(self: Self, fn: str) -> None:
     c = self
     u = c.undoer
     g.setGlobalOpenDir(fn)
-    undoData = u.beforeInsertNode(c.p)
-    p = c.p.insertAfter()
-    p.h = f"@edit {c.relativeDirectory(fn)}"
-    s, e = g.readFileIntoString(fn, kind='@edit')
-    p.b = s or ''
-    u.afterInsertNode(p, 'Import', undoData)
-    c.setChanged()
-    c.redraw(p)
+    with u.change_outline('import-text-file'):
+        p = c.p.insertAfter()
+        p.h = f"@edit {c.relativeDirectory(fn)}"
+        s, e = g.readFileIntoString(fn, kind='@edit')
+        p.b = s or ''
+        c.p = p
 
 
 # @+node:ekr.20031218072017.1623: *3* c_file.new
@@ -385,15 +446,18 @@ def refreshFromDisk(
     self: Self,
     p: Position | None = None,
     event: LeoKeyEvent | None = None,
+    *,
+    redraw_flag: bool = True,
     silent: bool = True,  # Not used.
 ) -> None:
     """
     Refresh an @<file> node from disk.
 
-    This command is not undoable.
+    This command is not undoable directly, but callers may make (parts of it) undoable.
     """
     c = self
     at = c.atFileCommands
+    u = c.undoer  # PR #5025
     if not p:
         p = c.p
 
@@ -429,10 +493,11 @@ def refreshFromDisk(
     at.changed_roots = []
     c.fileCommands.handleNodeConflicts()
     c.setChanged()
-    # We may be coming from idle_check_commander and not already have p selected,
-    # if the selected position was inside the expanded & refreshed outline, it may not be valid.
-    c.redraw(update_p)  # Select a valid update_p position or p
-    c.undoer.clearAndWarn('refresh-from-disk')
+    # Select a valid position!
+    c.p = update_p if c.positionExists(update_p) else c.rootPosition()
+    if redraw_flag:
+        c.redraw(update_p)
+    u.clearAndWarn('refresh-from-disk')
 
 
 # @+node:ekr.20210610083257.1: *3* c_file.pwd
@@ -791,25 +856,21 @@ def flattenOutlineToNode(self: Self, event: LeoKeyEvent | None = None) -> None:
     Append the body text of all descendants of the selected node to the
     body text of a new (last) top-level node.
     """
-    c, root, u = self, self.p, self.undoer
-    current = c.p
-    undoType = 'flatten-outline-to-node'
+    c = self
+    root = c.p
+    u = c.undoer
     if not root.hasChildren():
         return
-    u.beforeChangeGroup(current, undoType)
-    bunch = u.beforeInsertNode(current)
-    aList = []
-    for p in root.self_and_subtree():
-        if p.b.strip():
-            aList.append(f"===== {p.h}\n\n")
-            aList.append(f"{p.b.strip()}'\n\n")
-    p = c.lastTopLevel().insertAfter()
-    p.h = f"Flattened {root.h}"
-    p.b = ''.join(aList).strip() + '\n'
-    u.afterInsertNode(p, undoType, bunch)
-    u.afterChangeGroup(current, undoType)
-    c.selectPosition(p)
-    c.redraw(p)
+    with u.change_outline('flatten-outline-to-node'):
+        aList = []
+        for p in root.self_and_subtree():
+            if p.b.strip():
+                aList.append(f"===== {p.h}\n\n")
+                aList.append(f"{p.b.strip()}'\n\n")
+        p = c.lastTopLevel().insertAfter()
+        p.h = f"Flattened {root.h}"
+        p.b = ''.join(aList).strip() + '\n'
+        c.p = p
 
 
 # @+node:ekr.20031218072017.2857: *3* c_file.outlineToCWEB
@@ -924,7 +985,8 @@ def readAtFileNodes(self: Self, event: LeoKeyEvent | None = None) -> None:
 
     This command is not undoable.
     """
-    c, p = self, self.p
+    c = self
+    p = c.p
     c.endEditing()
     c.atFileCommands.readAllSelected(p)
 
@@ -942,7 +1004,8 @@ def readAtShadowNodes(self: Self, event: LeoKeyEvent | None = None) -> None:
 
     This command is not undoable.
     """
-    c, p = self, self.p
+    c = self
+    p = c.p
     c.endEditing()
     c.init_error_dialogs()
     c.atFileCommands.readAtShadowNodes(p)
@@ -957,7 +1020,7 @@ def readFileIntoNode(self: Self, event: LeoKeyEvent | None = None) -> None:
     """Read a file into a single node."""
     c = self
     u = c.undoer
-    undoType = 'Read File Into Node'
+    w = c.frame.body.wrapper
     c.endEditing()
     filetypes = [
         ("All files", "*"),
@@ -974,14 +1037,12 @@ def readFileIntoNode(self: Self, event: LeoKeyEvent | None = None) -> None:
         return
     g.chdir(fileName)
     s = '@nocolor\n' + s
-    w = c.frame.body.wrapper
-    undoData = u.beforeInsertNode(c.p)
-    p = c.p.insertAfter()
-    p.setHeadString('@read-file-into-node ' + fileName)
-    p.setBodyString(s)
-    u.afterInsertNode(p, undoType, undoData)
-    w.setAllText(s)
-    c.redraw(p)
+    with u.change_outline('read-file-into-node'):
+        p = c.p.insertAfter()
+        p.setHeadString('@read-file-into-node ' + fileName)
+        p.b = s
+        w.setAllText(s)
+        c.p = p
 
 
 # @+node:ekr.20070915142635: *3* c_file.writeFileFromNode
@@ -991,7 +1052,8 @@ def writeFileFromNode(self: Self, event: LeoKeyEvent | None = None) -> None:
     If node starts with @read-file-into-node, use the full path name in the headline.
     Otherwise, prompt for a file name.
     """
-    c, p = self, self.p
+    c = self
+    p = c.p
     c.endEditing()
     h = p.h.rstrip()
     s = p.b
@@ -1031,7 +1093,8 @@ def writeFileFromSubtree(self: Self, event: LeoKeyEvent | None = None) -> None:
     If node starts with @read-file-into-node, use the full path name in the headline.
     Otherwise, prompt for a file name.
     """
-    c, p = self, self.p
+    c = self
+    p = c.p
     c.endEditing()
     h = p.h.rstrip()
     s = ''
@@ -1136,14 +1199,10 @@ def open_theme_file(self: Self, event: LeoKeyEvent | None = None) -> None:
     if not fn:
         return
     leo_dir = g.finalize_join(g.app.loadDir, '..', '..')
-    os.chdir(leo_dir)
+    run_leo = g.finalize_join(g.app.loadDir, 'runLeo.py')
 
-    # #1425: Open the theme file in a separate process.
-    # #1564. Use execute_shell_commands.
-    # #1974: allow spaces in path.
-    command = f'"{g.sys.executable}" "{g.app.loadDir}/runLeo.py" "{fn}"'
-    g.execute_shell_commands(command)
-    os.chdir(leo_dir)
+    # #1425, #1564, #1974: Open the theme file in a separate process without blocking.
+    subprocess.Popen([sys.executable, run_leo, fn], cwd=leo_dir)
 
 
 # @-others

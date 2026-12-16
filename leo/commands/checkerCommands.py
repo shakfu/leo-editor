@@ -338,19 +338,18 @@ class CheckNodes:
         c = self.c
         u = c.undoer
         # Create the top-level node.
-        undoData = u.beforeInsertNode(c.p)
-        dubious = c.lastTopLevel().insertAfter()
-        dubious.h = f"{self.count} dubious nodes{g.plural(self.count)}"
-        # Clone nodes as children of the top-level node.
-        for p in self.clones:
-            # Create the clone directly as a child of found.
-            p2 = p.copy()
-            n = dubious.numberOfChildren()
-            p2._linkCopiedAsNthChild(dubious, n)
-        # Sort the clones in place, without undo.
-        dubious.v.children.sort(key=lambda v: v.h.lower())
-        u.afterInsertNode(dubious, 'check-nodes', undoData)
-        return dubious
+        with u.change_outline('CheckNodes.create_dubious_nodes'):
+            dubious = c.lastTopLevel().insertAfter()
+            dubious.h = f"{self.count} dubious nodes{g.plural(self.count)}"
+            # Clone nodes as children of the top-level node.
+            for p in self.clones:
+                # Create the clone directly as a child of found.
+                p2 = p.copy()
+                n = dubious.numberOfChildren()
+                p2._linkCopiedAsNthChild(dubious, n)
+            # Sort the clones in place, without undo.
+            dubious.v.children.sort(key=lambda v: v.h.lower())
+            return dubious
 
     # @+node:ekr.20230104142418.1: *3* CheckNodes.get_data
     def get_data(self) -> None:
@@ -622,9 +621,7 @@ class TyCommand:
         result = subprocess.run(command, capture_output=True, text=True, check=False)
         raw_s = (result.stdout + result.stderr).replace('All checks passed!', '').strip()
         # Strip out cruft.
-        s = ''.join(
-            z for z in g.splitLines(raw_s)
-        ).strip()  ### if not z.startswith('Found')).strip()
+        s = ''.join(z for z in g.splitLines(raw_s)).strip()
         s = s.replace(fn, c.p.h)  # A hack.
         if s:
             c.frame.log.put_html_links(s, script_p=script_p)

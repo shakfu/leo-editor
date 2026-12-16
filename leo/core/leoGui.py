@@ -43,7 +43,6 @@ class LeoGui:
     def __init__(self, guiName: str) -> None:
         """Ctor for the LeoGui class."""
         self.active = False  # Used only by qt_gui.
-        self.consoleOnly = True  # True if g.es goes to console.
         self.globalFindTabManager: FindTabManager | None = None
         self.globalFindTab: Widget = None
         self.idleTimeClass: Any = None  # Hard to annotate.
@@ -56,7 +55,7 @@ class LeoGui:
         self.script: str = ''
         self.splashScreen: Widget = None
         self.utils = None
-        # To keep pylint happy.
+
         self.ScriptingControllerClass = NullScriptingControllerClass
 
         # Define special keys that may be overridden is subclasses.
@@ -479,9 +478,9 @@ class NullGui(LeoGui):
 
 # @+node:ekr.20080707150137.5: ** class NullScriptingControllerClass
 class NullScriptingControllerClass:
-    """A default, do-nothing class to be overridden by mod_scripting or other plugins.
-
-    This keeps pylint happy."""
+    """
+    A default, do-nothing class to be overridden by mod_scripting or other plugins.
+    """
 
     def __init__(self, c: Cmdr, iconBar: Widget = None) -> None:
         self.c = c
@@ -594,7 +593,8 @@ class StringFindTabManager:
         Init widgets and ivars from c.config settings.
         Create callbacks that always keep the LeoFind ivars up to date.
         """
-        c, find = self.c, self.c.findCommands
+        c = self.c
+        find = c.findCommands
         # Find/change text boxes.
         table1 = (
             ('find_findbox',    'find_text',   '<find pattern here>'),
@@ -780,7 +780,7 @@ class UnitTestGui(NullGui):
 
     # @+node:ekr.20071128094234.1: *3* UnitTestGui.createSpellTab
     def createSpellTab(self, c: Cmdr, spellHandler: Any, tabName: str) -> None:
-        pass  # This method keeps pylint happy.
+        pass
 
     # @+node:ekr.20111001155050.15484: *3* UnitTestGui.runAtIdle
     if 1:  # Huh?

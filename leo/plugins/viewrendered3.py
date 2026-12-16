@@ -2,21 +2,17 @@
 # @+node:TomP.20191215195433.1: * @file ../plugins/viewrendered3.py
 # @@tabwidth -4
 # @@language python
-# The line-too-long suppression must appear before the docstring.
-# pylint: disable=invalid-name,line-too-long,multiple-statements,undefined-variable,used-before-assignment
+
+# @+<< vr3: docstring >>
+# @+node:TomP.20191215195433.2: ** << vr3: docstring >>
 r"""
-# @+<< vr3 docstring >>
-# @+node:TomP.20191215195433.2: ** << vr3 docstring >>
-# @@language rest
-# @@nocolor
-# @@pagewidth 65
 
 Creates a window for live rendering of reSTructuredText, Markdown
 and Asciidoc text, images, movies, sounds, rst, html, etc.
 
 # @+others
 # @+node:tom.20240521004125.1: *3* About
-About Viewrendered3 V5.23
+About Viewrendered3 V5.25
 ===========================
 
 The ViewRendered3 plugin (hereafter "VR3") renders Restructured
@@ -85,11 +81,15 @@ the plugin.
 # @+node:tom.20241124124334.1: *3* New With This Version
 New With This Version
 ======================
-- Minor import bug fixes.
-- Reformatted part of the docstring.
+ReStructuredText images now work with relative and absolute local image paths, whether or not they are prefixed with "file:///", and whether the image line starts with ".. image::", ".. figure::", or "@image".
 # @+node:tom.20241124124347.1: *3* Previous Recent Changes
 Previous Recent Changes
 ========================
+- Fix minor bug that prevented rendering of diagrams with Asciidoctor
+
+- Minor import bug fixes.
+- Reformatted part of the docstring.
+
 - The state machine used for processing Markdown and
 Asciidoc nodes was changed to reset to its original
 configuration. This fixed an occasional bug when an
@@ -183,7 +183,7 @@ Asciidoctor enhancements
 
 The Dart programming language is now supported.
 # @+node:TomP.20200309205046.1: *3* Compatibility
-# @@pagewidth 65
+
 Compatibility
 =============
 
@@ -342,7 +342,7 @@ Stylesheets
 ReStructuredText
 ------------------
 
-Default CSS stylesheets are located in Leo's plugin/viewrendered3
+Default CSS stylesheets are located in Leo's plugin/vr3_assets
 directory. For Restructured Text, stylesheet handling is quite
 flexible.
 
@@ -387,7 +387,7 @@ Markdown
 
 Markdown stylesheets can be specified in very flexible ways. Css stylesheets are
 looked for first in the user's `~/.leo/vr3 directory`, and then in the
-`leo/plugins/viewrendered3` directory.  The choice of stylesheet is as follows:
+`leo/plugins/vr3_assets` directory.  The choice of stylesheet is as follows:
 
 - If the string setting `vr3-md-stylesheet` contains an absolute path, that file will
   be used if it is found;  if it contains a bare file name, it will be used if it can
@@ -406,10 +406,10 @@ Otherwise:
   directories. If is not found, the plugin will re-create it on startup
   (however, the RsT stylesheet will not be recreated if removed).
 
-The dark, light, and default stylesheets are included in the `leo/plugins/viewrendered3` directory.
+The dark, light, and default stylesheets are included in the `leo/plugins/vr3_assets` directory.
 
 This priority scheme allow a user to modify any of the standard stylesheets in the default location
-(`leo/plugins/viewrendered3`) and put them in the `~/.leo/vr3` in order to override the standard ones.
+(`leo/plugins/vr3_assets`) and put them in the `~/.leo/vr3` in order to override the standard ones.
 
 When a specific stylesheet path is specified by the `vr3-md-stylesheet` setting, the path separators
 can be any mix of Windows and Linux separators.
@@ -1002,12 +1002,15 @@ Enhancements to the RsT stylesheets were adapted from Peter Mills' stylesheet.
 
 # @-others
 
-# @-<< vr3 docstring >>
 """
 
-# @+<< imports >>
-# @+node:TomP.20191215195433.4: ** << imports >>
-#
+# @@language rest
+# @@pagewidth 65
+# @-<< vr3: docstring >>
+# @+<< vr3: imports >>
+# @+node:TomP.20191215195433.4: ** << vr3: imports >>
+from __future__ import annotations
+
 # Stdlib...
 from configparser import ConfigParser
 from contextlib import redirect_stdout
@@ -1033,7 +1036,6 @@ import webbrowser
 
 # Leo imports...
 import leo.core.leoGlobals as g
-from leo.core.leoApp import LoadManager as LM
 
 # 1946
 g.assertUi('qt')  # May raise g.UiTypeException, caught by the plugins manager.
@@ -1114,37 +1116,36 @@ if docutils:
         g.es_exception()
 else:
     got_docutils = False
-    print('VR3: *** no docutils')
+    g.missing('docutils', tag='viewrendered3.py')
 try:
     import markdown
 
     got_markdown = True
 except ImportError:
     got_markdown = False
-    print('VR3: *** No Markdown ***')
+    g.missing('markdown', tag='viewrendered3.py')
 try:
     import matplotlib  # Make *sure* this is imported.
     import matplotlib.pyplot as plt
     from matplotlib import animation
 except ImportError:
     matplotlib = None
-    print('VR3: *** No matplotlib')
+    g.missing('matplotlib', tag='viewrendered3.py')
 try:
     import numpy as np
 except ImportError:
-    print('VR3: *** No numpy')
+    g.missing('numpy', tag='viewrendered3.py')
     np = None
 
 try:
     from pygments import cmdline
 except ImportError:
     pygments = None
-    print('VR3: *** no pygments')
+    g.missing('pygments', tag='viewrendered3.py')
 # @-<< Optional imports >>
-# @-<< imports >>
-# @+<< declarations >>
-# @+node:tom.20240520232254.1: ** << declarations >>
-# pylint: disable=invalid-name
+# @-<< vr3: imports >>
+# @+<< vr3: declarations >>
+# @+node:tom.20240520232254.1: ** << vr3: declarations >>
 C = 'c'
 VR3_NS_ID = '_leo_viewrendered3'
 VR3_DEF_LAYOUT = 'viewrendered3_default_layouts'
@@ -1259,6 +1260,7 @@ MD_MATH_FENCE = '```math'
 ASCDOC_CODE_LANG_MARKER = '[source,'
 ASCDOC_FENCE_MARKER = '----'
 
+AT_IMAGE_DIRECTIVE = '@image'
 RST_FIGURE_DIRECTIVE = '.. figure::'
 RST_INDENT = '    '
 RST_IMAGE_DIRECTIVE = '.. image::'
@@ -1321,7 +1323,7 @@ latex_template = f'''\
 '''
 # @-<< define html templates >>
 
-# @-<< declarations >>
+# @-<< vr3: declarations >>
 
 trace = False  # This global trace is convenient.
 
@@ -1360,10 +1362,10 @@ def find_exe(exename):
         scripts_local_dir = os.path.join(local_python_appdata_dir, 'Scripts')
 
     return (
-        shutil.which(exename, os.X_OK, scriptsdir)
-        or shutil.which(exename, os.X_OK, scripts_local_dir)
-        or shutil.which(exename, os.X_OK)
-    )
+        shutil.which(exename, os.X_OK, scriptsdir)            # type:ignore
+        or shutil.which(exename, os.X_OK, scripts_local_dir)  # type:ignore
+        or shutil.which(exename, os.X_OK)                     # type:ignore
+    )  # fmt: skip
 
 
 # @+node:tom.20211127234312.1: ** find_dir()
@@ -1383,8 +1385,7 @@ def find_dir(name, path):
 def check_gems(gem: str, encoding: str = 'utf-8') -> bool:
     """Check if a particular ruby gem is installed."""
     cmd = f'gem list {gem}'
-    # pylint: disable = subprocess-run-check
-    proc = subprocess.run(cmd, capture_output=True)
+    proc = subprocess.run(cmd, shell=True, capture_output=True)
     installed = gem in proc.stdout.decode(encoding)
     return installed
 
@@ -1481,7 +1482,7 @@ def configure_asciidoc():
     plantuml diagram, the diagram will be rendered).
     # @-<< asciidoc docstring >>
     """
-    global AsciiDocAPI, AsciiDoc3API, ad3, ad3_file
+    global AsciiDocAPI, AsciiDoc3API, ad3, ad3_file  # type:ignore
     global asciidoc_ok, asciidoc3_ok  # asciidoc_processors
     # global asciidoc_dirs
     global asciidoc_has_diagram
@@ -1529,7 +1530,7 @@ def configure_asciidoc():
         # These locations are needed by our custom config file html5.conf
         d_ = {}
         file_ = sys.modules['asciidoc.asciidoc'].__file__
-        asciidoc_dir = os.path.dirname(file_)
+        asciidoc_dir = os.path.dirname(file_)  # type:ignore
         d_['stylesheets'] = find_dir('stylesheets', asciidoc_dir)
         d_['javascripts'] = find_dir('javascripts', asciidoc_dir)
         asciidoc_dirs['asciidoc'] = d_
@@ -1562,9 +1563,7 @@ pandoc_exec = find_exe('pandoc') or None
 # @+node:TomP.20210218231600.1: ** Find executables in VR3_CONFIG_FILE
 # @@language python
 # Get paths for executables from the VR3_CONFIG_FILE file
-lm = LM()
 leodir = os.path.abspath(g.app.homeLeoDir)
-
 inifile = os.path.join(leodir, VR3_DIR, VR3_CONFIG_FILE)
 inifile_exists = os.path.exists(inifile)
 
@@ -1594,7 +1593,7 @@ def init() -> bool:
     # global got_docutils
     if not g.app.gui.guiName().startswith('qt'):
         return False
-    if not QtWidgets or not g.app.gui.guiName().startswith('qt'):
+    if QtWidgets is None or not g.app.gui.guiName().startswith('qt'):
         if (
             not g.unitTesting
             and not g.app.batchMode
@@ -2308,44 +2307,39 @@ class ViewRenderedController3(QtWidgets.QWidget):
 
         # @+<< Set ivars >>
         # @+node:tom.20240919181141.1: *4* << Set ivars >> (VR3)
+        self.Markdown = None  # MD processor instance
         self.active = False
+        self.asciidoctor = None
         self.badColors = []
         self.controllers = controllers
         self.delete_callback = None
         self.gnx = None
         self.graphics_class = QtWidgets.QGraphicsWidget
-
-        self.in_forced_message = False
-        self.positions = positions
-        self.pyplot_canvas = None
-
-        self.pyplot_imported = False
         self.gs = None  # For @graphics-script: a QGraphicsScene
         self.gv = None  # For @graphics-script: a QGraphicsView
+        self.in_forced_message = False
         self.inited = False
-        self.length = 0  # The length of previous p.b.
+        self.last_headline = ''
         self.last_key = 0  # Track keystroke durations
         self.last_text = ''
-        self.last_headline = ''
+        self.length = 0  # The length of previous p.b.
         self.locked = False
-
+        self.positions = positions
         self.pyplot_active: bool = False
+        self.pyplot_canvas = None
+        self.pyplot_imported = False
+        self.scroll_position: int = 0
         self.scrollbar_pos_dict: dict = {}  # Keys are vnodes, values are positions.
         self.scrolling: bool = False
-        self.scroll_position: int = 0
-
         self.sizes = []  # Saved splitter sizes.
         self.splitter_index = None  # The index of the rendering pane in the splitter.
+        self.temp_scroll_postion = 0
+        self.timer = QtCore.QTimer()
         self.title = None
-
-        self.Markdown = None  # MD processor instance
         self.vp = None  # The present video player.
         self.w = None  # The present widget in the rendering pane.
 
-        self.temp_scroll_postion = 0
-        self.timer = QtCore.QTimer()
         self.timer.timeout.connect(self.finish_when_scrolled)
-
         # @-<< Set ivars >>
         # @+<< initialize configuration ivars >>
         # @+node:tom.20240919181318.1: *4* << initialize configuration ivars >> (VR3)
@@ -2419,7 +2413,7 @@ class ViewRenderedController3(QtWidgets.QWidget):
         w = qwv()
         n = c.config.getInt('qweb-view-font-size')
         if hasattr(w, 'settings'):
-            settings = w.settings()
+            settings = w.settings()  # type:ignore
             if n is not None and n > 0:
                 try:
                     settings.setFontSize(settings.DefaultFontSize, n)
@@ -2583,15 +2577,15 @@ class ViewRenderedController3(QtWidgets.QWidget):
                              is changed.
 
                              Note that "self" refers to the enclosing viewrendered3 instance.
-
             RETURNS
-            nothing
+            the action
             """
 
             setattr(self, menu_var_name, False)
-            _action = QAction(label, self, checkable=True)
+            _action = QAction(label, self)
             _action.triggered.connect(lambda: set_menu_var(menu_var_name, _action))
             menu.addAction(_action)
+            return _action
 
         # @+node:TomP.20200329223820.8: *5* function: vr3.set_default_kind
         def set_default_kind(kind):
@@ -2619,7 +2613,8 @@ class ViewRenderedController3(QtWidgets.QWidget):
             nothing.
             """
 
-            _action = QAction(label, self, checkable=True)
+            _action = QAction(label, self)
+            _action.setCheckable(True)
             _action.triggered.connect(lambda: set_default_kind(kind))
             group.addAction(_action)
             menu.addAction(_action)
@@ -2651,19 +2646,23 @@ class ViewRenderedController3(QtWidgets.QWidget):
         # @+<< vr3: create menus >>
         # @+node:TomP.20200329223820.13: *5* << vr3: create menus >>
         menu = QtWidgets.QMenu()
-        set_action("Entire Tree", 'show_whole_tree')
+        _action = set_action("Entire Tree", 'show_whole_tree')
+        _action.setCheckable(True)
 
-        _action = QAction('Lock to Tree Root', self, checkable=True)
+        _action = QAction('Lock to Tree Root', self)
+        _action.setCheckable(True)
         _action.triggered.connect(lambda checked: set_tree_lock(checked))
         menu.addAction(_action)
         self.action_lock_to_tree = _action
 
-        _action = QAction('Freeze', self, checkable=True)
+        _action = QAction('Freeze', self)
+        _action.setCheckable(True)
         _action.triggered.connect(lambda checked: set_freeze(checked))
         menu.addAction(_action)
         self.action_freeze = _action
 
-        set_action("Code Only", 'code_only')
+        _action = set_action("Code Only", 'code_only')
+        _action.setCheckable(True)
         _options_button.setMenu(menu)
 
         menu = QtWidgets.QMenu()
@@ -2685,15 +2684,15 @@ class ViewRenderedController3(QtWidgets.QWidget):
 
         # "Other Actions"
         menu = QtWidgets.QMenu()
-        _action = QAction('Plot 2D', self, checkable=False)
+        _action = QAction('Plot 2D', self)
         _action.triggered.connect(lambda: c.doCommandByName('vr3-plot-2d'))
         menu.addAction(_action)
 
-        _action = QAction('Help For Plot 2D', self, checkable=False)
+        _action = QAction('Help For Plot 2D', self)
         _action.triggered.connect(lambda: c.doCommandByName('vr3-help-plot-2d'))
         menu.addAction(_action)
 
-        _action = QAction('Reload', self, checkable=False)
+        _action = QAction('Reload', self)
         _action.triggered.connect(lambda: c.doCommandByName('vr3-update'))
         menu.addAction(_action)
 
@@ -2772,7 +2771,7 @@ class ViewRenderedController3(QtWidgets.QWidget):
         # @-others
 
         # Style file locations
-        default_style_dir = os.path.join(g.app.leoDir, 'plugins', 'viewrendered3')
+        default_style_dir = os.path.join(g.app.leoDir, 'plugins', 'vr3_assets')
         home_style_dir = os.path.join(g.app.homeDir, '.leo', 'vr3')
         if g.isWindows:
             default_style_dir = default_style_dir.replace('/', '\\')
@@ -2859,7 +2858,7 @@ class ViewRenderedController3(QtWidgets.QWidget):
         a file does not exist for the path, use the default
         stylesheet.
 
-        The default location is in leo/plugins/viewrendered3.
+        The default location is in leo/plugins/vr3_assets.
 
         VARIABLES USED
         self.rst_stylesheet -- The URL to the stylesheet.  Need not include
@@ -2873,7 +2872,7 @@ class ViewRenderedController3(QtWidgets.QWidget):
         # Default location
         # NOTE - for the stylesheet url we need to use forward slashes no matter
         # what OS is being used.  Apparently, the g.os_path methods do this.
-        vr_style_dir = g.os_path_join(LEO_PLUGINS_DIR, 'viewrendered3')
+        vr_style_dir = g.os_path_join(LEO_PLUGINS_DIR, 'vr3_assets')
 
         # Stylesheet may already be specified by @setting vr3-rst-stylesheet.
         # If so, check if it exists.
@@ -3343,7 +3342,8 @@ class ViewRenderedController3(QtWidgets.QWidget):
         s = keywords['s'] = '\n'.join([l for l in lines if not l.startswith('#@')])
 
         f = self.dispatch_dict.get(node_kind)
-        f([s], keywords)
+        if f:
+            f([s], keywords)
 
         # Prevent VR3 from showing the selected node at
         # the next idle-time callback,
@@ -3364,14 +3364,22 @@ class ViewRenderedController3(QtWidgets.QWidget):
         for i in range(layout.count()):
             layout.removeItem(layout.itemAt(0))
         self.layout().addWidget(w)
-        # w.show()
+
+        settings = w.settings()
+        settings.setAttribute(
+            QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls,
+            True,
+        )
+
+        settings.setAttribute(
+            QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls,
+            True,
+        )
 
         # Special inits for text widgets...
         if w.__class__ == QtWidgets.QTextBrowser:
             text_name = 'body-text-renderer'
             w.setObjectName(text_name)
-            # Do not do this! It interferes with themes.
-            # self.setBackgroundColor(self.background_color, text_name, w)
             w.setReadOnly(True)
             # Create the standard Leo bindings in a wrapper widget.
             wrapper_widget = qt_text.QTextEditWrapper(widget=w, name='rendering-pane-wrapper', c=c)
@@ -3397,7 +3405,8 @@ class ViewRenderedController3(QtWidgets.QWidget):
     def must_update(self, keywords):
         """Return True if we must update the rendering pane."""
         _must_update = False
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         body_editor = c.frame.body.widget  # LeoQTextBrowser
         doc = body_editor.document()
 
@@ -3609,7 +3618,7 @@ class ViewRenderedController3(QtWidgets.QWidget):
         failed = []
 
         # Path of directory for our own asciidoc config file
-        asciidoc_conf_file = os.path.join(LEO_PLUGINS_DIR, 'viewrendered3', ASCIIDOC_CONF_FILENAME)
+        asciidoc_conf_file = os.path.join(LEO_PLUGINS_DIR, 'vr3_assets', ASCIIDOC_CONF_FILENAME)
         if not os.path.exists(asciidoc_conf_file):
             asciidoc_conf_file = ''
 
@@ -3618,7 +3627,7 @@ class ViewRenderedController3(QtWidgets.QWidget):
         for processor in asciidoc_processors:
             proc_name = proc_string(processor)
 
-            user_dir = Path(LEO_PLUGINS_DIR) / 'viewrendered3' / proc_name
+            user_dir = Path(LEO_PLUGINS_DIR) / 'vr3_assets' / proc_name
             conf_file = str(user_dir / ASCIIDOC_CONF_FILENAME)
             stylesdir = asciidoc_dirs[proc_name]['stylesheets']
             scriptsdir = asciidoc_dirs[proc_name]['javascripts']
@@ -3697,7 +3706,6 @@ class ViewRenderedController3(QtWidgets.QWidget):
             attrs.append(f'imagesdir={self.asciidoctor_imagesdir}')
         att_str = ''
         for att in attrs:
-            # pylint: disable = consider-using-join
             att_str += f'-a {att} '
 
         # Call the external program to write the output file.
@@ -3790,7 +3798,7 @@ class ViewRenderedController3(QtWidgets.QWidget):
             return
 
         if not is_url:
-            path, fname = os.path.split(path)
+            path, fname = os.path.split(path)  # type:ignore
             path = path.replace('\\', '/') + '/'
         else:
             fname = path
@@ -4047,7 +4055,8 @@ class ViewRenderedController3(QtWidgets.QWidget):
     # @+node:TomP.20191215195433.70: *5* vr3.convert_to_pandoc
     def convert_to_pandoc(self, s):
         """Convert s to html using the asciidoctor or asciidoc processor."""
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         path = c.getPath(p)
         if not os.path.isdir(path):
             path = os.path.dirname(path)
@@ -4260,7 +4269,7 @@ class ViewRenderedController3(QtWidgets.QWidget):
             #     else:
             #         self.update_svg(s, keywords)
             self.rst_html = ''
-            if s and isHtml:
+            if s and isHtml and node_list:
                 _code = [n.b for n in node_list]
                 h = '\n'.join(_code)
             else:
@@ -4582,35 +4591,22 @@ class ViewRenderedController3(QtWidgets.QWidget):
                 elif line.startswith(RST_FIGURE_DIRECTIVE):
                     rst_directive = RST_FIGURE_DIRECTIVE
 
-                if line.startswith('@image'):
-                    # insert RsT code for image
-                    fields = line.split(' ', 1)
-                    if len(fields) > 1:
-                        url = fields[1].strip()
-                        if url.startswith('data:'):
-                            base = ''
-                            line = f'\n.. image:: {url}\n'
-                        else:
-                            is_absolute = Path(url).is_absolute()
-                            if is_absolute:
-                                url = 'file:///' + g.finalize(url)
-                                line = f'\n.. image:: {url}\n'
-                            else:
-                                base = self.base_url + '/' if os.path.isabs(self.base_url) else ''
-                                url = 'file:///' + g.finalize(base + url)
-                                line = f'\n.. image:: {url}\n'
-                elif rst_directive:
+                if line.startswith(AT_IMAGE_DIRECTIVE):
+                    line = line.replace(AT_IMAGE_DIRECTIVE, RST_IMAGE_DIRECTIVE)
+                    rst_directive = RST_IMAGE_DIRECTIVE
+
+                if rst_directive:
                     fields = line.split(rst_directive)
                     if len(fields) > 1:
                         url = fields[1].strip()
                         if url.startswith('data:'):
                             base = ''
                         else:
-                            is_absolute = Path(url).is_absolute()
-                            if not is_absolute:
-                                base = self.base_url + '/' if os.path.isabs(self.base_url) else ''
-                                url = 'file:///' + g.finalize(base + url)
-                                line = f'\n{rst_directive} {url}\n'
+                            url1 = url
+                            if url.startswith('file:///'):
+                                url1 = url.replace('file:///', '')
+                            is_absolute = Path(url1).is_absolute()
+                            line = f'{rst_directive} {url1}'
                     else:
                         # No url for an image: ignore and skip to next line
                         continue
@@ -4853,7 +4849,8 @@ class ViewRenderedController3(QtWidgets.QWidget):
 
     # @+node:TomP.20191215195433.78: *4* vr3.update_url
     def update_url(self, s, keywords):
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         colorizer = c.frame.body.colorizer
         language = colorizer.scanLanguageDirectives(p)
         if language == 'asciidoc':

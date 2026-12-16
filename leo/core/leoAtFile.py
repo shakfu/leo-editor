@@ -316,7 +316,8 @@ class AtFile:
     @cmd('check-external-file')
     def checkExternalFile(self, event: LeoKeyEvent | None = None) -> None:  # pragma: no cover
         """Make sure an external file written by Leo may be read properly."""
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         if not p.isAtFileNode() and not p.isAtThinFileNode():
             g.red('Please select an @thin or @file node')
             return
@@ -343,7 +344,8 @@ class AtFile:
 
         Scripts should use c.makeLinkLeoFiles helper to make @leo files.
         """
-        c, p = self.c, self.c.p
+        c = self.c
+        p = c.p
         if not p.isAtLeoNode():
             g.red('Please select an @leo node')
             return
@@ -512,44 +514,44 @@ class AtFile:
             return None
 
         # Undoably create the top-level node.
-        undoData = u.beforeInsertNode(c.p)
-        update_p = c.lastTopLevel().insertAfter()
-        update_p.h = 'Updated @clean/@auto nodes'
+        with u.change_outline('at.clone_all_changed_vnodes'):
+            update_p = c.lastTopLevel().insertAfter()
+            update_p.h = 'Updated @clean/@auto nodes'
 
-        # Clone nodes as children of the found node.
-        for root in at.changed_roots:
-            parent = update_p.insertAsLastChild()
-            parent.h = f"Updated from: {g.shortFileName(c.fullPath(root))}"
-            parent_body: list[str] = []
-            # Clone all dirty nodes.
-            assert root.v
-            root.v.setDirty()
-            for p in root.self_and_subtree():
-                v = p.v
-                if not v.isDirty():
-                    continue
-                clone = p.clone()
-                clone.moveToLastChildOf(parent)
-                # Insert the diff into the parent's body.
-                a = g.splitLines(at.bodies_dict.get(v, ''))
-                b = g.splitLines(p.b)
-                parent_body.append(f"{p.h}\n")
-                parent_body.extend(difflib.unified_diff(a, b))
-                parent_body.append('\n')
-            # Put the diff.
-            parent.b = ''.join(parent_body)
+            # Clone nodes as children of the found node.
+            for root in at.changed_roots:
+                parent = update_p.insertAsLastChild()
+                parent.h = f"Updated from: {g.shortFileName(c.fullPath(root))}"
+                parent_body: list[str] = []
+                # Clone all dirty nodes.
+                assert root.v
+                root.v.setDirty()
+                for p in root.self_and_subtree():
+                    v = p.v
+                    if not v.isDirty():
+                        continue
+                    clone = p.clone()
+                    clone.moveToLastChildOf(parent)
+                    # Insert the diff into the parent's body.
+                    a = g.splitLines(at.bodies_dict.get(v, ''))
+                    b = g.splitLines(p.b)
+                    parent_body.append(f"{p.h}\n")
+                    parent_body.extend(difflib.unified_diff(a, b))
+                    parent_body.append('\n')
+                # Put the diff.
+                parent.b = ''.join(parent_body)
 
-        # Defensive programming.
-        if c.checkOutline() > 0:
-            return None
+            # Defensive programming.
+            if c.checkOutline() > 0:
+                return None
 
-        # Sort the clones in place, without undo.
-        assert update_p.v
-        update_p.v.children.sort(key=lambda v: v.h.lower())
-        u.afterInsertNode(update_p, 'Clone Updated Nodes', undoData)
-        c.contractAllHeadlinesCommand()
-        update_p.expand()
-        return update_p
+            # Sort the clones in place, without undo.
+            assert update_p.v
+            update_p.v.children.sort(key=lambda v: v.h.lower())
+            c.contractAllHeadlinesCommand()
+            update_p.expand()
+            c.p = update_p
+            return update_p
 
     # @+node:ekr.20190108054317.1: *6* at.findFilesToRead
     def findFilesToRead(self, root: Position, all: bool) -> list[Position]:  # pragma: no cover
@@ -939,7 +941,8 @@ class AtFile:
 
     # @+node:ekr.20080712080505.1: *6* at.importAtShadowNode
     def importAtShadowNode(self, p: Position) -> bool:  # pragma: no cover
-        c, ic = self.c, self.c.importCommands
+        c = self.c
+        ic = c.importCommands
         fn = c.fullPath(p)
         if not g.os_path_exists(fn):
             g.error(f"not found: {p.h!r}", nodeLink=p.get_UNL())
@@ -2674,47 +2677,35 @@ class AtFile:
         Run ruff format on the selected position.
         Return True if all went well.
         """
-        c, p, u = self.c, self.c.p, self.c.undoer
+        c = self.c
+        old_p = c.p
+        u = c.undoer
+        w = c.frame.body.wrapper
         efc = g.app.externalFilesController
         if not os.path.exists(filename):
             return False
 
-        # Copy the old p.b. c.refresh_from_disk clears the undo stack.
-        old_body = p.b
-        old_p = p.copy()
+        # PR #5050: Capture old data *before* the beautify.
+        w_old_ins = w.getInsertPoint()
+        w_old_sel = w.getSelectionRange()
+        w_old_text = w.getAllText()
+
+        # Beautify.
         results = c.beautify_with_ruff(contents, root, filename)
-
-        # Always suppress the reload prompt.
-        efc.set_time(filename)
-
-        # Do nothing else if there has been no change.
+        efc.set_time(filename)  # Always suppress the reload prompt.
         if contents == results:
             return True
 
-        if 0:  # Debugging only.
-            sfn = g.shortFileName(filename)
-            diff = difflib.unified_diff(
-                g.splitLines(contents),
-                g.splitLines(results),
-                fromfile=f"Old: {sfn}",
-                tofile=f"New {sfn}",
-            )
-            g.printObj(list(diff), tag=f"Diff: {sfn}")
+        # Careful: refresh-from-disk clears the u.beads!
+        g.es_print(f"beautified: {g.shortFileName(filename)}", color='blue')
+        c.refreshFromDisk(root, redraw_flag=False)
+        c.contractAllHeadlines()
+        c.redraw(old_p)  # Required.
 
-        # Reload the file, suppressing the reload prompt.
-        g.es(f"beautified: {g.shortFileName(filename)}", color='blue')
-        c.refreshFromDisk(root)
-
-        # Handle the undo *after* calling c.refreshFromDisk.
-        bunch = u.beforeChangeBody(old_p)
-        bunch.oldBody = old_body
-        u.afterChangeBody(old_p, 'ruff-format', bunch)
-
-        # #4159: This may not restore the outline as it was,
-        # but it's much better than doing nothing.
-        c.selectPosition(old_p)
-        c.contractAllOtherNodes()
-        c.redraw(old_p)
+        # PR #5050: only changes to the current node (c.p.b) are undoable.
+        if w_old_text != c.p.b:
+            u.type_text(old_p, oldText=w_old_text, oldIns=w_old_ins, oldSel=w_old_sel, w=w)
+            c.redraw(old_p)  # Required.
         return True
 
     # @+node:vv.20260807130000.1: *6* at.runRuff
@@ -3539,7 +3530,6 @@ class FastAtRead:
         *Note*: delims[0] will end with a blank when reading a file with blackened sentinels!
         """
         first_lines: list[str] = []
-        i = 0  # To keep some versions of pylint happy.
         for i, line in enumerate(lines):
             if m := self.header_pattern.match(line):
                 delims = m.group(1), m.group(8) or ''
@@ -3609,7 +3599,6 @@ class FastAtRead:
         # Set the patterns
         self.get_patterns(comment_delims)
         # @-<< init scan_lines >>
-        i = 0  # To keep pylint happy.
         for i, line in enumerate(lines[start:]):
             # @+<< trace patterns >>
             # @+node:ekr.20231205061620.1: *4* << trace patterns >>

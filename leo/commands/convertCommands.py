@@ -11,7 +11,6 @@ import time
 from typing import TYPE_CHECKING
 from leo.core import leoGlobals as g
 from leo.core import leoBeautify
-from leo.commands.baseCommands import BaseEditCommandsClass
 
 if TYPE_CHECKING:  # pragma: no cover
     from leo.core.leoCommands import Commands as Cmdr
@@ -43,37 +42,34 @@ class To_Python:  # pragma: no cover
     def go(self) -> None:
         t1 = time.time()
         c = self.c
-        u, undoType = c.undoer, 'typescript-to-python'
+        u = c.undoer
         pp = leoBeautify.CPrettyPrinter(c)
-        u.beforeChangeGroup(c.p, undoType)
         changed = False
         n_files, n_nodes = 0, 0
         special = ('class ', 'module ', '@file ', '@@file ')
         files = ('@file ', '@@file ')
-        for p in self.p.self_and_subtree(copy=False):
-            if p.b:
-                n_nodes += 1
-                if any(p.h.startswith(z) for z in special):
-                    g.es_print(p.h)
-                    if any(p.h.startswith(z) for z in files):
-                        n_files += 1
-                bunch = u.beforeChangeNodeContents(p)
-                s = pp.indent(p, giveWarnings=False)
-                aList = list(s)
-                self.convertCodeList(aList)
-                s = ''.join(aList)
-                if s != p.b:
-                    p.b = s
-                    p.setDirty()
-                    u.afterChangeNodeContents(p, undoType, bunch)
-                    changed = True
-        # Call this only once, at end.
-        u.afterChangeGroup(c.p, undoType)
-        # Warn if no changes were made at all
-        if not changed:
-            g.es("Command did not find content to convert")
-        t2 = time.time()
-        g.es_print(f"done! {n_files} files, {n_nodes} nodes, {t2 - t1:2.2f} sec")
+        with u.change_outline('typescript-to-python'):
+            for p in self.p.self_and_subtree(copy=False):
+                if p.b:
+                    n_nodes += 1
+                    if any(p.h.startswith(z) for z in special):
+                        g.es_print(p.h)
+                        if any(p.h.startswith(z) for z in files):
+                            n_files += 1
+                    s = pp.indent(p, giveWarnings=False)
+                    aList = list(s)
+                    self.convertCodeList(aList)
+                    s = ''.join(aList)
+                    if s != p.b:
+                        p.b = s
+                        p.setDirty()
+                        changed = True
+            # Call this only once, at end.
+            # Warn if no changes were made at all
+            if not changed:
+                g.es("Command did not find content to convert")
+            t2 = time.time()
+            g.es_print(f"done! {n_files} files, {n_nodes} nodes, {t2 - t1:2.2f} sec")
 
     # @+node:ekr.20150514063305.127: *3* To_Python.convertCodeList
     def convertCodeList(self, lines: list[str]) -> None:
@@ -522,12 +518,11 @@ class AnnotationError(Exception):
 
 
 # @+node:ekr.20160316111303.1: ** class ConvertCommandsClass
-class ConvertCommandsClass(BaseEditCommandsClass):
+class ConvertCommandsClass:
     """Leo's file-conversion commands"""
 
     def __init__(self, c: Cmdr) -> None:
-        """Ctor for EditCommandsClass class."""
-        # pylint: disable=super-init-not-called
+        """Ctor for ConvertCommandsClass class."""
         self.c = c
 
     # @+others
@@ -577,7 +572,9 @@ class ConvertCommandsClass(BaseEditCommandsClass):
         # @+node:ekr.20220105154019.1: *5* ama.init_types_d
         def init_types_d(self) -> None:  # pragma: no cover
             """Init the annotations dict."""
-            c, d, tag = self.c, self.types_d, self.tag
+            c = self.c
+            d = self.types_d
+            tag = self.tag
             data = c.config.getData(tag)
             if not data:
                 print(f"@data {tag} not found")
@@ -599,7 +596,9 @@ class ConvertCommandsClass(BaseEditCommandsClass):
 
         # @+node:ekr.20220105154158.1: *5* ama.add_annotations (entry)
         def add_annotations(self) -> None:  # pragma: no cover
-            c, p, tag = self.c, self.c.p, self.tag
+            c = self.c
+            p = c.p
+            tag = self.tag
             # Checks.
             if not p.isAnyAtFileNode():
                 g.es_print(f"{tag}: not an @file node: {p.h}")
@@ -1298,47 +1297,44 @@ class ConvertCommandsClass(BaseEditCommandsClass):
         """
         Convert all legacy (headline-based) unls to gnx-based unls.
         """
-        c, undo_type = self.c, 'convert-unls'
+        c = self.c
         p1 = c.p.copy()
         u = c.undoer
         n_changed, n_changed_nodes = 0, 0
-        for p in c.all_unique_positions():
-            changed, node_changed, result = False, False, []
-            for line in g.splitLines(p.b):
-                m = self.old_unl_pat1.match(line) or self.old_unl_pat2.match(line)
-                if not m:
-                    result.append(line)
-                    continue
-                prefix = m.group(1)
-                unl = m.group(2).replace('%20', ' ')
-                p2 = g.findUnl(unl.split('-->'), c)
-                if not p2:
-                    result.append(line)
-                    continue
-                if not n_changed:
-                    u.beforeChangeGroup(p1, undo_type)
-                bunch = u.beforeChangeBody(p)
-                new_unl = f"{'unl'}:gnx:{p2.gnx}\n"
-                result.append(f"{prefix}{new_unl}")
-                if not node_changed:
-                    node_changed = True
-                    n_changed_nodes += 1
-                    print(f"Node: {p.h}...")  # not p2.h.
-                print(f"  old: {unl}")
-                print(f"  new: {new_unl.rstrip()}\n")
-                changed = True
-                n_changed += 1
-            if changed:
-                c.setBodyString(p, ''.join(result))  # Required.
-                u.afterChangeBody(p, undo_type, bunch)
-        if n_changed:
-            g.es_print(
-                f"Changed {n_changed} unl{g.plural(n_changed)} in {n_changed_nodes} node{g.plural(n_changed_nodes)}"
-            )
-            u.afterChangeGroup(p1, undo_type)
-        c.contractAllHeadlines()
-        c.redraw(p1)
-        g.es('convert-gnxs: done')
+        with u.change_outline('convert-unls'):
+            for p in c.all_unique_positions():
+                changed, node_changed, result = False, False, []
+                for line in g.splitLines(p.b):
+                    m = self.old_unl_pat1.match(line) or self.old_unl_pat2.match(line)
+                    if not m:
+                        result.append(line)
+                        continue
+                    prefix = m.group(1)
+                    unl = m.group(2).replace('%20', ' ')
+                    p2 = g.findUnl(unl.split('-->'), c)
+                    if not p2:
+                        result.append(line)
+                        continue
+                    new_unl = f"{'unl'}:gnx:{p2.gnx}\n"
+                    result.append(f"{prefix}{new_unl}")
+                    if not node_changed:
+                        node_changed = True
+                        n_changed_nodes += 1
+                        print(f"Node: {p.h}...")  # not p2.h.
+                    print(f"  old: {unl}")
+                    print(f"  new: {new_unl.rstrip()}\n")
+                    changed = True
+                    n_changed += 1
+                if changed:
+                    c.setBodyString(p, ''.join(result))  # Required.
+            if n_changed:
+                g.es_print(
+                    f"Changed {n_changed} unl{g.plural(n_changed)} "
+                    f"in {n_changed_nodes} node{g.plural(n_changed_nodes)}"
+                )  # fmt: skip
+            c.contractAllHeadlines()
+            c.p = p1
+            g.es('convert-gnxs: done')
 
     # @+node:ekr.20160111190632.1: *3* ccc.make-stub_files
     @cmd('make-stub-files')
@@ -1655,9 +1651,6 @@ class ConvertCommandsClass(BaseEditCommandsClass):
 
         # @-<< docstring: Python_To_Rust >>
 
-        # The handlers are clear as they are.
-        # pylint: disable=no-else-return
-
         # Keys are argument names. Values are Rust types.
         # Typescript can infer types of initialized kwargs.
         types_d: dict[str, str] = {}
@@ -1730,7 +1723,7 @@ class ConvertCommandsClass(BaseEditCommandsClass):
                 for kind, pattern, handler in self.patterns:
                     if m := pattern.match(lines[i]):
                         # May change lines.
-                        j = handler(self, i, lines, m, p)  # pylint: disable=too-many-function-args
+                        j = handler(self, i, lines, m, p)
                         break
                 else:
                     kind = 'code'
@@ -2372,9 +2365,6 @@ class ConvertCommandsClass(BaseEditCommandsClass):
 
     # @+node:ekr.20211013080132.2: *4* class PythonToTypescript
     class PythonToTypescript:  # pragma: no cover
-        # The handlers are clear as they are.
-        # pylint: disable=no-else-return
-
         # Keys are argument names. Values are typescript types.
         # Typescript can infer types of initialized kwargs.
         types_d: dict[str, str] = {}
@@ -2565,7 +2555,6 @@ class ConvertCommandsClass(BaseEditCommandsClass):
                 line = lines[i]
                 # Buglet: ignores whatever might follow.
                 tail = line.replace(delim, '').strip()
-                # pylint: disable=no-else-return
                 if delim in line:
                     if tail:
                         lines[i] = f"{lws} * {tail}\n"

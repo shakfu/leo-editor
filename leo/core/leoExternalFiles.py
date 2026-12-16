@@ -11,9 +11,11 @@ import tempfile
 from typing import Any, TYPE_CHECKING
 from leo.core import leoGlobals as g
 
+### Changed. 7
+
 if TYPE_CHECKING:  # pragma: no cover
     from leo.core.leoCommands import Commands as Cmdr
-    from leo.core.leoNodes import Position, VNode
+    from leo.core.leoNodes import Position
 
     Value = Any
     Widget = Any  # 'Any' is the correct annotation for base class widgets.
@@ -186,6 +188,7 @@ class ExternalFilesController:
         changed = False
         state = 'no'
         changed_roots: set[str] = set()
+        old_p = c.p
         for p in c.all_unique_positions():
             if not p.isAnyAtFileNode():
                 continue
@@ -196,7 +199,11 @@ class ExternalFilesController:
             self.set_time(path)
             self.checksum_d[path] = self.checksum(path)
             # Check file.
-            if p.isAtAsisFileNode() or p.isAtNoSentFileNode():
+            if (
+                p.isAtAsisFileNode()
+                or p.isAtEditNode()  # PR #5050
+                or p.isAtNoSentFileNode()
+            ):
                 # #1081: issue a warning.
                 self.warn(c, path, p=p)
                 continue
@@ -213,21 +220,17 @@ class ExternalFilesController:
                 for p2 in p.subtree():
                     if p2.v.isCloned():
                         p2.v.setDirty()
-                # #4565: set all ancestor file nodes dirty and redraw.
-                p.v.setDirty()
+                # #4565 and PR #5001: set all ancestor file nodes dirty and redraw.
+                p.setDirty()  # Calls p.v.setAllAncestorAtFileNodesDirty().
                 changed_roots.add(p.h)
-                to_do_set: set[VNode] = set()
-                for p2 in c.all_positions():
-                    if p2.v.isDirty():
-                        to_do_set.add(p2.v)
-                p.v.setAllAncestorAtFileNodesDirty(to_do_set=to_do_set)
         if not changed:
             return
         # #4570: Write all update messages here, and only here.
         if not g.unitTesting:
             for s in sorted(list(changed_roots)):
                 g.es_print('update:', s, color='blue')
-        c.redraw()
+        new_p = old_p if c.positionExists(old_p) else c.p  # PR #5001
+        c.redraw(new_p)
 
     # @+node:ekr.20201207055713.1: *5* efc.idle_check_leo_file
     def idle_check_leo_file(self, c: Cmdr) -> None:
@@ -275,7 +278,8 @@ class ExternalFilesController:
     def update_open_with_node(self, ef: ExternalFile) -> None:
         """Update the body text of ef.p to the contents of ef.path."""
         assert isinstance(ef, ExternalFile), ef
-        c, p = ef.c, ef.p.copy()
+        c = ef.c
+        p = ef.p.copy()
         g.blue(f"updated {p.h}")
         s, e = g.readFileIntoString(ef.path)
         p.b = s or ''
